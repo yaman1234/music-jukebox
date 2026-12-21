@@ -51,11 +51,15 @@ export function extractYouTubePlaylistId(input: string): string | null {
 
 /**
  * Deterministic queue sort:
- * 1. Highest netVotes first (moves into #2 / Up Next)
- * 2. Earlier addedAt first (tie-breaker)
+ * 1. Pinned song first (Host/Co-Host pin to #2)
+ * 2. Highest netVotes first
+ * 3. Earlier addedAt first (tie-breaker)
  */
 export function sortQueue(items: QueueItem[]): QueueItem[] {
   return [...items].sort((a, b) => {
+    if (Boolean(a.isPinned) !== Boolean(b.isPinned)) {
+      return a.isPinned ? -1 : 1;
+    }
     if (b.netVotes !== a.netVotes) {
       return b.netVotes - a.netVotes;
     }

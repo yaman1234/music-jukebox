@@ -168,6 +168,8 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
     });
   };
 
+  const participantSockets = new Map<string, string>();
+
   io.on("connection", (socket) => {
     let activeRoomCode: string | null = null;
     let activeParticipantId: string | null = null;
@@ -182,6 +184,7 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
 
       activeRoomCode = code;
       activeParticipantId = res.participant.id;
+      participantSockets.set(res.participant.id, socket.id);
       socket.join(code);
 
       const snapshot = store.getSnapshot(res.state, res.participant);
@@ -292,6 +295,22 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       });
     });
 
+    socket.on("queue:pin", ({ roomCode, queueItemId }, ack) => {
+      if (!activeParticipantId) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const code = roomCode.toUpperCase();
+      const res = store.pinSong(code, activeParticipantId, queueItemId);
+      if ("error" in res) {
+        ack({ ok: false, error: res.error });
+        return;
+      }
+
+      ack({ ok: true });
+      io.to(code).emit("queue:updated", { queue: store.getClientQueue(res.state) });
+    });
+
     socket.on("playback:control", ({ roomCode, action, offsetSec }, ack) => {
       if (!activeParticipantId) {
         ack({ ok: false, error: "Join the room first" });
@@ -386,6 +405,9 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
           serverNowMs: Date.now(),
         });
       }
+      if (settings?.skipThresholdRatio !== undefined) {
+        io.to(code).emit("skip:updated", { skipState: store.getSkipState(res.state) });
+      }
       if (res.state.room.settings.autoDjEnabled && res.state.queue.length === 0) {
         triggerAutoDj(code);
       }
@@ -407,6 +429,38 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       io.to(code).emit("room:participants", {
         participants: [...res.state.participants.values()],
       });
+    });
+
+    socket.on("participant:kick", ({ roomCode, targetParticipantId }, ack) => {
+      if (!activeParticipantId) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const code = roomCode.toUpperCase();
+      const res = store.kickParticipant(code, activeParticipantId, targetParticipantId);
+      if ("error" in res) {
+        ack({ ok: false, error: res.error });
+        return;
+      }
+
+      const targetSocketId = participantSockets.get(targetParticipantId);
+      if (targetSocketId) {
+        const targetSocket = io.sockets.sockets.get(targetSocketId);
+        if (targetSocket) {
+          targetSocket.emit("room:kicked", {
+            reason: "You have been removed from this room by the host.",
+          });
+          targetSocket.leave(code);
+          targetSocket.disconnect(true);
+        }
+        participantSockets.delete(targetParticipantId);
+      }
+
+      ack({ ok: true });
+      io.to(code).emit("room:participants", {
+        participants: [...res.state.participants.values()],
+      });
+      io.to(code).emit("skip:updated", { skipState: store.getSkipState(res.state) });
     });
 
     socket.on("room:end", ({ roomCode }, ack) => {
@@ -441,6 +495,9 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
 
     socket.on("disconnect", () => {
       if (activeRoomCode && activeParticipantId) {
+        if (participantSockets.get(activeParticipantId) === socket.id) {
+          participantSockets.delete(activeParticipantId);
+        }
         const code = activeRoomCode;
         const result = store.setDisconnected(code, activeParticipantId, () => {
           const transferred = store.autoTransferHost(code);

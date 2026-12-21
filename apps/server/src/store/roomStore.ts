@@ -45,6 +45,7 @@ interface InternalRoomState {
   participants: Map<string, Participant>;
   guestTokenToParticipantId: Map<string, string>;
   participantIdToTokenHash: Map<string, string>;
+  bannedTokenHashes: Set<string>;
   queue: QueueItem[];
   history: QueueItem[];
   playback: PlaybackState;
@@ -109,6 +110,7 @@ export class RoomStore {
         participants,
         guestTokenToParticipantId,
         participantIdToTokenHash,
+        bannedTokenHashes: new Set(),
         queue: queuedItems,
         history: historyItems,
         playback: {
@@ -172,6 +174,7 @@ export class RoomStore {
       participants: new Map([[hostId, host]]),
       guestTokenToParticipantId: new Map([[hostTokenHash, hostId]]),
       participantIdToTokenHash: new Map([[hostId, hostTokenHash]]),
+      bannedTokenHashes: new Set(),
       queue: [],
       history: [],
       playback: {
@@ -286,6 +289,9 @@ export class RoomStore {
 
     if (existingToken) {
       const existingHash = hashToken(existingToken);
+      if (state.bannedTokenHashes.has(existingHash)) {
+        return { error: "You have been removed from this room by the host" };
+      }
       const existingId = state.guestTokenToParticipantId.get(existingHash);
       if (existingId) {
         const existing = state.participants.get(existingId);
@@ -683,8 +689,33 @@ export class RoomStore {
 
     state.queue.splice(idx, 1);
     target.status = "REMOVED";
+    target.isPinned = false;
     state.history.push(target);
     this.db?.saveQueueItem(target);
+    return { state };
+  }
+
+  pinSong(
+    code: string,
+    participantId: string,
+    queueItemId: string
+  ): { state: InternalRoomState } | { error: string } {
+    const state = this.getRoom(code);
+    if (!state) return { error: "Room not found" };
+    const participant = state.participants.get(participantId);
+    if (!participant || !isModerator(participant)) {
+      return { error: "Only the host or co-host can pin songs" };
+    }
+
+    const target = state.queue.find((q) => q.id === queueItemId);
+    if (!target) return { error: "Song not found in queue" };
+
+    const willPin = !target.isPinned;
+    for (const q of state.queue) {
+      q.isPinned = false;
+    }
+    target.isPinned = willPin;
+    state.queue = sortQueue(state.queue);
     return { state };
   }
 
@@ -726,6 +757,7 @@ export class RoomStore {
 
     if (next) {
       next.status = "PLAYING";
+      next.isPinned = false;
       next.playedAt = new Date().toISOString();
       this.db?.saveQueueItem(next);
       state.playback = {
@@ -974,6 +1006,36 @@ export class RoomStore {
     }
 
     return { state };
+  }
+
+  kickParticipant(
+    code: string,
+    actorId: string,
+    targetId: string
+  ): { state: InternalRoomState; kickedParticipant: Participant } | { error: string } {
+    const state = this.getRoom(code);
+    if (!state) return { error: "Room not found" };
+
+    const actor = state.participants.get(actorId);
+    if (!actor || actor.role !== "ADMIN") {
+      return { error: "Only the room host can kick participants" };
+    }
+
+    const target = state.participants.get(targetId);
+    if (!target) return { error: "Participant not found" };
+    if (target.id === actor.id) return { error: "You cannot kick yourself" };
+
+    target.isConnected = false;
+    target.role = "GUEST";
+    state.skipVotes.delete(target.id);
+
+    const tokenHash = state.participantIdToTokenHash.get(target.id);
+    if (tokenHash) {
+      state.bannedTokenHashes.add(tokenHash);
+      this.db?.saveParticipant(target, tokenHash);
+    }
+
+    return { state, kickedParticipant: target };
   }
 
   autoTransferHost(code: string): { state: InternalRoomState; newHost: Participant } | null {

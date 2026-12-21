@@ -59,6 +59,7 @@ export interface QueueItem {
   addedByNickname: string;
   dedication?: string;
   isAutoDj?: boolean;
+  isPinned?: boolean;
   status: QueueItemStatus;
   netVotes: number;
   /** Map of participantId -> vote weight (+1, -1, or +N tokens) */

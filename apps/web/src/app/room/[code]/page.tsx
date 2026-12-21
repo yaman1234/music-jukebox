@@ -35,6 +35,7 @@ import {
   Tv,
   Unlock,
   Users,
+  UserX,
   WifiOff,
   Zap,
 } from "lucide-react";
@@ -222,6 +223,12 @@ export default function RoomPage() {
         );
       });
 
+      socket.on("room:kicked", ({ reason }) => {
+        setSnapshot(null);
+        setStatusError(reason);
+        socket.disconnect();
+      });
+
       socket.on("room:ended", ({ wrapped: summary }) => {
         setWrapped(summary);
       });
@@ -320,6 +327,34 @@ export default function RoomPage() {
     socketRef.current?.emit("participant:set_role", { roomCode, targetParticipantId, action }, (res) => {
       if (!res.ok && res.error) setStatusError(res.error);
     });
+  }
+
+  function handleKickParticipant(targetParticipantId: string, targetNickname: string) {
+    if (!window.confirm(`Kick and block ${targetNickname} from this room?`)) {
+      return;
+    }
+    socketRef.current?.emit("participant:kick", { roomCode, targetParticipantId }, (res) => {
+      if (!res.ok && res.error) {
+        setStatusError(res.error);
+      } else {
+        showTransientNotice(`Removed ${targetNickname} from the room.`);
+      }
+    });
+  }
+
+  function handlePin(queueItemId: string) {
+    socketRef.current?.emit("queue:pin", { roomCode, queueItemId }, (res) => {
+      if (!res.ok && res.error) setStatusError(res.error);
+    });
+  }
+
+  function handleSeekClick(e: React.MouseEvent<HTMLDivElement>) {
+    if (!isModerator || durationSec <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const targetSec = Math.floor(ratio * durationSec);
+    setElapsedSec(targetSec);
+    handlePlaybackControl("seek", targetSec);
   }
 
   function handleAddSong(payload: {
@@ -850,7 +885,7 @@ export default function RoomPage() {
             </button>
           </div>
 
-          <div className="grid gap-4 border-t border-zinc-800/80 pt-3 sm:grid-cols-2">
+          <div className="grid gap-4 border-t border-zinc-800/80 pt-3 sm:grid-cols-3">
             <label className="flex flex-col gap-1.5 text-xs text-zinc-400">
               <span>Max queued songs per guest ({settings.maxSongsPerUser})</span>
               <input
@@ -875,6 +910,22 @@ export default function RoomPage() {
                 onChange={(e) =>
                   handleUpdateSettings({
                     settings: { maxSongDurationSec: Number(e.target.value) },
+                  })
+                }
+                className="accent-violet-500"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-xs text-zinc-400">
+              <span>Skip vote threshold ({Math.round(settings.skipThresholdRatio * 100)}%)</span>
+              <input
+                type="range"
+                min={20}
+                max={80}
+                step={10}
+                value={Math.round(settings.skipThresholdRatio * 100)}
+                onChange={(e) =>
+                  handleUpdateSettings({
+                    settings: { skipThresholdRatio: Number(e.target.value) / 100 },
                   })
                 }
                 className="accent-violet-500"
@@ -931,6 +982,14 @@ export default function RoomPage() {
                           className="rounded-lg bg-violet-500/20 px-2.5 py-1 text-[11px] font-medium text-violet-300 hover:bg-violet-500/30"
                         >
                           Make Host
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleKickParticipant(p.id, p.nickname)}
+                          className="flex items-center gap-1 rounded-lg bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/30"
+                          title={`Kick and block ${p.nickname}`}
+                        >
+                          <UserX className="h-3 w-3" /> Kick
                         </button>
                       </div>
                     </li>
@@ -1007,6 +1066,16 @@ export default function RoomPage() {
                   </button>
                   {isModerator && (
                     <>
+                      <button
+                        onClick={() => {
+                          setElapsedSec(0);
+                          handlePlaybackControl("seek", 0);
+                        }}
+                        className="flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-medium transition hover:bg-zinc-700"
+                        title="Restart current track"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
                       <button
                         onClick={() => handlePlaybackControl(isPlaying ? "pause" : "play")}
                         className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-700"
@@ -1085,7 +1154,13 @@ export default function RoomPage() {
 
                     {durationSec > 0 && (
                       <div className="mt-4">
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                        <div
+                          onClick={handleSeekClick}
+                          className={`h-2 w-full overflow-hidden rounded-full bg-zinc-800 ${
+                            isModerator ? "cursor-pointer hover:bg-zinc-700" : ""
+                          }`}
+                          title={isModerator ? "Click to seek" : undefined}
+                        >
                           <div
                             className="h-full rounded-full bg-violet-500 transition-all duration-300"
                             style={{ width: `${progressPct}%` }}
@@ -1323,7 +1398,14 @@ export default function RoomPage() {
                           className="h-11 w-16 shrink-0 rounded-lg object-cover"
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium">{item.title}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-sm font-medium">{item.title}</p>
+                            {item.isPinned && (
+                              <span className="shrink-0 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                                Pinned
+                              </span>
+                            )}
+                          </div>
                           <p className="truncate text-xs text-zinc-400">
                             {item.channelName}
                             {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""} ·{" "}
@@ -1386,6 +1468,19 @@ export default function RoomPage() {
                                 <ArrowDown className="h-3.5 w-3.5" />
                               </button>
                             </>
+                          )}
+                          {isModerator && (
+                            <button
+                              onClick={() => handlePin(item.id)}
+                              className={`rounded-lg p-1.5 transition ${
+                                item.isPinned
+                                  ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40"
+                                  : "text-zinc-500 hover:bg-zinc-800 hover:text-sky-300"
+                              }`}
+                              title={item.isPinned ? "Unpin song" : "Pin to #2 (Up Next)"}
+                            >
+                              <Pin className="h-3.5 w-3.5" />
+                            </button>
                           )}
                           {(isModerator || item.addedByParticipantId === snapshot.self.id) && (
                             <button

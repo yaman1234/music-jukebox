@@ -332,4 +332,35 @@ describe("RoomStore core logic", () => {
     expect(store.getRoom(pinned.room.code)?.room.status).toBe("ACTIVE");
     expect(store.listActiveRooms().some((r) => r.code === pinned.room.code)).toBe(true);
   });
+
+  it("supports pinning a song to #2 above higher-voted tracks and kicking/blocking guests", async () => {
+    const { room, host, hostToken } = store.createRoom("Moderation Test", "Host");
+    store.joinRoom(room.code, "Host", hostToken);
+    const trollJoin = store.joinRoom(room.code, "Troll");
+    if ("error" in trollJoin) throw new Error(trollJoin.error);
+    const troll = trollJoin.participant;
+
+    await store.addSong(room.code, host.id, "SONG0000001"); // Now Playing
+    const s2 = await store.addSong(room.code, host.id, "SONG0000002");
+    const s3 = await store.addSong(room.code, host.id, "SONG0000003");
+    if ("error" in s2 || "error" in s3) throw new Error("Add failed");
+
+    // Upvote s2 so it leads by votes
+    store.voteSong(room.code, troll.id, s2.item.id, 1);
+    expect(store.getRoom(room.code)!.queue[0].id).toBe(s2.item.id);
+
+    // Host pins s3 -> s3 jumps to #2 ahead of s2 despite fewer votes
+    expect("error" in store.pinSong(room.code, host.id, s3.item.id)).toBe(false);
+    expect(store.getRoom(room.code)!.queue[0].id).toBe(s3.item.id);
+    expect(store.getRoom(room.code)!.queue[0].isPinned).toBe(true);
+
+    // Non-moderator cannot pin
+    expect("error" in store.pinSong(room.code, troll.id, s2.item.id)).toBe(true);
+
+    // Host kicks Troll -> Troll is disconnected and blocked from rejoining with their token
+    const kicked = store.kickParticipant(room.code, host.id, troll.id);
+    expect("error" in kicked).toBe(false);
+    const rejoin = store.joinRoom(room.code, "Troll", trollJoin.guestToken);
+    expect("error" in rejoin).toBe(true);
+  });
 });

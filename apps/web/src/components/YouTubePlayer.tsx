@@ -122,6 +122,7 @@ export function YouTubePlayer({
   const readyRef = useRef(false);
   const currentVideoIdRef = useRef(videoId);
   const lastRemoteIsPlayingRef = useRef(isPlaying);
+  const lastStartedAtRef = useRef(startedAtServerMs);
   const lastSkippedSegmentKeyRef = useRef<string | null>(null);
   const [guestUnlocked, setGuestUnlocked] = useState(mode === "host");
   const [audioOnly, setAudioOnly] = useState(false);
@@ -251,17 +252,24 @@ export function YouTubePlayer({
     }
   }, [videoId, isPlaying, mode, guestUnlocked]);
 
-  // Sync play/pause commands from server
+  // Sync play/pause & explicit seek commands from server
   useEffect(() => {
     lastRemoteIsPlayingRef.current = isPlaying;
+    const serverTimestampChanged = lastStartedAtRef.current !== startedAtServerMs;
+    lastStartedAtRef.current = startedAtServerMs;
+
     if (!readyRef.current || !playerRef.current) return;
     if (mode === "synced_guest" && !guestUnlocked) return;
+
+    const current = playerRef.current.getCurrentTime?.() ?? 0;
+    if (mode === "host" && serverTimestampChanged && Math.abs(current - offsetSec) > 1.5) {
+      playerRef.current.seekTo(offsetSec, true);
+    }
 
     const state = playerRef.current.getPlayerState?.();
     if (isPlaying) {
       if (mode === "synced_guest") {
         const target = computeTargetSec();
-        const current = playerRef.current.getCurrentTime?.() ?? 0;
         if (Math.abs(current - target) > 1.5) {
           playerRef.current.seekTo(target, true);
         }
