@@ -5,3 +5,4 @@
 
 [build.environment]
   NODE_VERSION = "20"
+  NEXT_PUBLIC_SERVER_URL = "https://music-jukebox.onrender.com"

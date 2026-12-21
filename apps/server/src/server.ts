@@ -22,6 +22,10 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
   close: () => Promise<void>;
 }> {
   const corsOrigin = options.corsOrigin ?? process.env.CORS_ORIGIN ?? "http://localhost:3000";
+  const allowedOrigins = corsOrigin
+    .split(",")
+    .map((o) => o.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
   const app = Fastify({ logger: options.logger ?? true });
 
   const db = new PostgresPersistence();
@@ -45,7 +49,7 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
   }
 
   await app.register(cors, {
-    origin: corsOrigin.split(","),
+    origin: allowedOrigins,
     credentials: true,
   });
 
@@ -135,7 +139,7 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
   // Socket.IO Server attached to Fastify's HTTP server
   const io = new SocketIOServer<ClientToServerEvents, ServerToClientEvents>(app.server, {
     cors: {
-      origin: corsOrigin.split(","),
+      origin: allowedOrigins,
       credentials: true,
     },
   });
