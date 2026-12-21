@@ -1,0 +1,20 @@
+{
+  "name": "vibequeue",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,magenta \"npm run dev -w @vibequeue/server\" \"npm run dev -w @vibequeue/web\"",
+    "dev:server": "npm run dev -w @vibequeue/server",
+    "dev:web": "npm run dev -w @vibequeue/web",
+    "build": "npm run build -w @vibequeue/shared && npm run build -w @vibequeue/server && npm run build -w @vibequeue/web",
+    "typecheck": "npm run typecheck -w @vibequeue/shared && npm run typecheck -w @vibequeue/server && npm run typecheck -w @vibequeue/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}

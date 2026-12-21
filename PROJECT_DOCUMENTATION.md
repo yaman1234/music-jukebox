@@ -1,0 +1,360 @@
+# Social YouTube Jukebox — Complete Project & SDLC Documentation
+
+> **Working Title:** VibeQueue (Collaborative YouTube Jukebox)  
+> **Platform Strategy:** Mobile-First Web App (PWA) first → Native Mobile App (React Native / Flutter) in Phase 4  
+> **Document Version:** 1.0  
+
+---
+
+## 1. Project Overview & Vision
+
+### 1.1 Problem Statement
+In group settings—parties, road trips, offices, cafes, or online hangouts—music control usually falls to one person ("the aux cord"), leading to friction, repeated interruptions, or people passing a single phone around. Existing YouTube collaborative playlists behave like static ranked lists rather than live queues, require everyone to log into YouTube, and suffer from long non-music intros/outros.
+
+### 1.2 Product Vision
+Build a **zero-friction, real-time collaborative YouTube music app** where an **Admin (Host)** creates a room and seeds it with a YouTube playlist, and **Guests** join instantly via a link or QR code (no account required) to:
+1. **Add songs** from YouTube into the shared playlist.
+2. **Vote on upcoming tracks** so the highest-voted song automatically moves into the **Up Next (#2)** slot.
+3. Enjoy standout features that improve on existing jukeboxes: **SponsorBlock non-music auto-trim**, **Vote-Token economy & DJ Karma**, **Dual Playback Modes (Host Speaker vs. Synced Remote)**, and an end-of-session **"Party Wrapped" recap**.
+
+### 1.3 User Roles
+| Role | Description | Key Permissions |
+| :--- | :--- | :--- |
+| **Admin (Host)** | Creates the room and controls the primary playback session. | Create/close room, import YouTube playlist, play/pause/skip, remove any song, lock/unlock queue, configure room rules, kick users, toggle Host vs. Sync mode. |
+| **Guest (Participant)** | Joins via link or QR code with a display name (no signup required). | Search/add songs, cast votes (or spend vote tokens), cast skip/keep votes, send live reactions, view queue & Now Playing. |
+| **Registered User (Optional)** | Signs in with Google/OAuth (Phase 3+). | Save favorite rooms, keep persistent DJ Karma across sessions, export played history directly to their YouTube account. |
+
+---
+
+## 2. Complete Feature Specification (How Everything Works)
+
+### 2.1 Core Features (MVP)
+
+#### A. Room Creation & Frictionless Joining
+- **How it works:**
+  1. Admin clicks **Create Room**, enters a room name, and optionally pastes an existing YouTube playlist URL to seed the initial queue.
+  2. Server generates a short unique `roomCode` (e.g., `VIBE-4821`), a shareable URL (`/room/VIBE-4821`), and a **QR code**.
+  3. Guests scan the QR code or open the link, pick a temporary nickname (stored in `localStorage` with a generated `guestToken` for reconnects), and immediately enter the room over WebSockets.
+
+#### B. YouTube Playlist Import & Song Addition
+- **How it works:**
+  - **Paste Video URL:** Supports `youtube.com/watch?v=...`, `youtu.be/...`, and `music.youtube.com/watch?v=...`. The backend extracts `videoId` and fetches title, channel, thumbnail, and duration.
+  - **Import Playlist URL (Admin):** Extracts `list=...` and fetches up to N tracks (e.g., 50) via YouTube Data API v3 to populate the starting queue.
+  - **In-App Search:** Guests type a song name; the backend queries YouTube Data API v3 (with Redis caching to conserve API quota) and returns top 5–8 embeddable music results.
+  - **Validation:** Backend rejects non-embeddable videos (`embeddable: false`), livestreams, videos exceeding the room's max duration (default: 10 minutes), and duplicates already sitting in the active queue.
+
+#### C. Dynamic Voting Queue ("Highest Vote Plays Next")
+- **How it works:**
+  - **Slot #1 (Now Playing):** Locked while playing so votes cannot abruptly interrupt the current song.
+  - **Slot #2+ (Up Next Queue):** Continuously sorted in real time using the following deterministic comparator:
+    1. `netVotes` **DESC** (highest votes first)
+    2. `addedAt` **ASC** (tie-breaker: earlier-added song wins)
+  - Whenever any guest votes, the server updates the score, recalculates the sorted queue, and broadcasts `queue:updated` to all connected clients in the room.
+  - When Slot #1 finishes (or is skipped), the song at the top of the Up Next list (Slot #2) is popped, promoted to Slot #1, and playback begins automatically.
+
+#### D. Dual Playback & Broadcasting Modes
+Audio is **never** streamed through our server (respecting YouTube TOS and keeping hosting costs low). Instead, playback uses the official **YouTube IFrame Player API** in two selectable modes:
+
+1. **Host Speaker Mode (Default — Parties / Cars / Offices):**
+   - Only the Admin's device renders the active audio/video YouTube player.
+   - Guest devices display a lightweight synced "Now Playing" bar (title, thumbnail, progress timer calculated from server timestamps) and act as remote controls.
+2. **Synced "Listen Together" Mode (Remote Friends):**
+   - Every client loads the YouTube IFrame Player locally.
+   - Server broadcasts lightweight state: `{ videoId, status, startedAtServerMs, offsetSec }`.
+   - Clients compute expected position:
+     `targetSec = offsetSec + (serverNowMs - startedAtServerMs) / 1000`
+   - **Autoplay Handling:** Guests tap a one-time **"Tap to Join & Unmute"** overlay to satisfy browser autoplay policies.
+   - **Drift Correction:** A lightweight heartbeat checks drift every 5 seconds; if local playback drifts by `> 1.5s` (e.g., after buffering or an ad), the player seeks smoothly back into sync.
+
+#### E. Admin Moderation & Controls
+- Play / Pause / Force Skip / Restart current track.
+- Remove any song from the queue or pin a song to Slot #2.
+- Toggle **Queue Lock** (view & vote only; no new song additions).
+- Set **Fairness Limits** (e.g., max 3 queued songs per guest, max song length 8 min).
+- Kick/block disruptive guests by `guestToken` / session ID.
+
+---
+
+### 2.2 Standout Differentiator Features
+
+#### F. SponsorBlock Auto-Trim (Non-Music Intro/Outro Skip)
+- **Problem solved:** YouTube music videos often contain 30–60s of talking, logos, or silent credits.
+- **How it works:** When a track is queued, the backend queries the public **SponsorBlock API** (`GET /api/skipSegments?videoID=...&category=music_offtopic`) and caches the skip intervals `[start, end]` on the `QueueItem`. During playback, the client player checks `currentTime` against those intervals and automatically jumps past non-music intros and skips to the next song when an outro begins.
+
+#### G. Vote-Token Economy ("Super-Boost") & DJ Karma
+- **How it works:**
+  - **Classic Mode:** Standard 1 upvote / 1 downvote per user per song.
+  - **Token Mode (Optional Room Setting):** Each guest starts with `5 Vibe Tokens` and regenerates `+1 token` every 3 minutes (capped at 10). Guests can spend 1 token for a normal vote or dump multiple tokens to **Super-Boost** a song straight to #2.
+  - **DJ Karma:** When a guest's added song receives upvotes or completes without being skipped, they earn **DJ Karma** points. A live **"Top DJ"** crown is displayed on the leaderboard.
+
+#### H. Tug-of-War Skip Bar
+- **How it works:** Instead of a one-way vote-to-skip button, guests can vote **Skip** OR **Keep Playing** on the current track.
+- **Rule:** Song skips automatically if `(skipVotes - keepVotes) >= ceil(activeUsers * skipThreshold)` (e.g., 40% net skip consensus). A live tug-of-war progress bar animates on the host and guest screens.
+
+#### I. Party / TV Display Mode
+- **How it works:** A dedicated `/room/:code/tv` view designed for large screens/projectors: full-screen video or audio-reactive ambient background, large **Now Playing** typography, **Top 3 Up Next** ticker with live vote counts, and a prominent corner **QR code** so anyone walking into the room can join in 3 seconds.
+
+#### J. Multi-Source Link Paste (Spotify → YouTube Auto-Match)
+- **How it works:** Guests can paste a Spotify track URL. The backend fetches the track title + artist (via Spotify oEmbed / metadata), searches YouTube for `"{Artist} - {Track} official audio"`, and queues the best embeddable YouTube match automatically.
+
+#### K. End-of-Session "Party Wrapped" & Playlist Export
+- **How it works:** When the Admin ends the session, the backend compiles session analytics into a shareable summary card:
+  - Total songs played & total listening time
+  - **Top DJ** (highest net upvotes earned)
+  - **Crowd Favorite** (most upvoted song)
+  - **Fastest Skip** (shortest played song)
+  - One-click **Export Played Songs** (JSON/text list, or direct YouTube playlist creation for Google-signed-in hosts).
+
+#### L. AI Vibe Guardrail & Auto-DJ Filler (Advanced)
+- **How it works:** Admin optionally sets a room vibe prompt (e.g., *"Chill 90s R&B & Lo-Fi"*).
+  - **Vibe Check:** Lightweight LLM check scores incoming song titles/genres against the vibe and flags off-vibe troll picks.
+  - **Auto-DJ:** When the queue hits 0 remaining songs, the backend automatically queues 2 related tracks based on the room's most-upvoted history so the music never stops.
+
+---
+
+## 3. System Architecture & Technical Design
+
+### 3.1 High-Level Architecture
+
+```mermaid
+flowchart LR
+    subgraph Clients
+        H["Admin / Host Browser\n(YouTube IFrame + Controls)"]
+        G["Guest Mobile Browsers\n(PWA Remote / Sync Player)"]
+        TV["TV / Party Display\n(Full-Screen View + QR)"]
+    end
+
+    subgraph Backend["Backend Server (Node.js + TypeScript)"]
+        API["REST API\n(Auth, Rooms, Search, Wrapped)"]
+        WS["WebSocket Gateway\n(Socket.IO Rooms)"]
+        QE["Queue & Voting Engine"]
+        SY["Playback Sync Manager"]
+    end
+
+    subgraph Data["Data & Cache Layer"]
+        PG[("PostgreSQL\n(Rooms, Users, History, Wrapped)")]
+        RD[("Redis\n(Live Queues, Votes, Search Cache, Pub/Sub)")]
+    end
+
+    subgraph External["External APIs"]
+        YT["YouTube Data API v3\n& IFrame Player"]
+        SB["SponsorBlock API\n(Non-Music Skip Segments)"]
+    end
+
+    H <--> WS
+    G <--> WS
+    TV <--> WS
+    H --> API
+    G --> API
+
+    API --> QE
+    WS --> QE
+    WS --> SY
+
+    QE <--> RD
+    API <--> PG
+    QE --> PG
+    API --> YT
+    API --> SB
+```
+
+### 3.2 Recommended Tech Stack
+| Layer | Technology | Why |
+| :--- | :--- | :--- |
+| **Frontend (Web + PWA)** | **Next.js (React) + TypeScript + Tailwind CSS** | Mobile-first responsive UI, easy PWA setup, fast routing for `/room/[code]` and `/room/[code]/tv`. |
+| **Real-Time Transport** | **Socket.IO** | Native room management, automatic reconnection, fallback transport, easy horizontal scaling with Redis adapter. |
+| **Backend API** | **Node.js + Fastify (or Express) + TypeScript** | Shared TypeScript types between frontend and backend; clean separation so a future mobile app uses the exact same API. |
+| **Primary Database** | **PostgreSQL (with Prisma or Drizzle ORM)** | Reliable relational storage for rooms, users, played history, and Party Wrapped stats. |
+| **In-Memory Store / Cache** | **Redis** | Fast real-time queue/vote operations, rate limiting, and caching YouTube search/SponsorBlock responses to protect API quotas. |
+| **Media Player** | **YouTube IFrame Player API** | Official, TOS-compliant playback in all modern browsers. |
+
+### 3.3 Core Data Models
+
+```text
+Room
+├── id (UUID)
+├── code (String, unique, e.g. "VIBE-4821")
+├── name (String)
+├── hostParticipantId (UUID)
+├── playbackMode ("HOST_ONLY" | "SYNCED")
+├── votingMode ("CLASSIC" | "TOKENS")
+├── settings (JSON: maxSongDurationSec, maxSongsPerUser, skipThreshold, queueLocked, sponsorBlockEnabled)
+├── status ("ACTIVE" | "ENDED")
+└── createdAt / endedAt
+
+Participant
+├── id (UUID)
+├── roomId (FK -> Room)
+├── nickname (String)
+├── role ("ADMIN" | "GUEST")
+├── guestTokenHash (String, for reconnects)
+├── tokensRemaining (Int)
+├── karmaScore (Int)
+├── isConnected (Boolean)
+└── joinedAt
+
+QueueItem
+├── id (UUID)
+├── roomId (FK -> Room)
+├── youtubeVideoId (String)
+├── title (String)
+├── channelName (String)
+├── thumbnailUrl (String)
+├── durationSec (Int)
+├── skipSegments (JSON: [{ start, end }])   // from SponsorBlock
+├── addedByParticipantId (FK -> Participant)
+├── status ("QUEUED" | "PLAYING" | "PLAYED" | "SKIPPED" | "REMOVED")
+├── netVotes (Int)
+├── addedAt (Timestamp)
+└── playedAt (Timestamp, nullable)
+
+Vote
+├── id (UUID)
+├── queueItemId (FK -> QueueItem)
+├── participantId (FK -> Participant)
+├── weight (Int: +1, -1, or +N tokens)
+└── updatedAt (Timestamp)
+```
+
+### 3.4 Real-Time WebSocket Event Contract
+
+| Direction | Event Name | Payload | Description |
+| :--- | :--- | :--- | :--- |
+| Client → Server | `room:join` | `{ roomCode, nickname, guestToken? }` | Joins Socket.IO room; returns full room snapshot. |
+| Client → Server | `queue:add` | `{ youtubeVideoId }` or `{ url }` | Validates and adds track to queue. |
+| Client → Server | `queue:vote` | `{ queueItemId, delta }` | Casts upvote/downvote or spends tokens. |
+| Client → Server | `playback:control` | `{ action: "play"\|"pause"\|"skip"\|"seek", offsetSec? }` | Admin-only playback control. |
+| Client → Server | `playback:skip_vote` | `{ choice: "skip" \| "keep" }` | Casts tug-of-war skip/keep vote. |
+| Client → Server | `reaction:send` | `{ emoji }` | Broadcasts floating live reaction. |
+| Server → Client | `room:state` | `{ room, participants, nowPlaying, queue, playbackState }` | Full initial/resync state. |
+| Server → Client | `queue:updated` | `{ queue }` | Broadcast sorted Up Next list after any add/vote/remove. |
+| Server → Client | `playback:updated` | `{ nowPlaying, isPlaying, startedAtServerMs, offsetSec }` | Syncs host/guest players and progress bars. |
+| Server → Client | `skip:updated` | `{ skipCount, keepCount, requiredNetSkips }` | Updates live tug-of-war bar. |
+| Server → Client | `room:ended` | `{ wrappedSummary }` | Notifies all users and displays Party Wrapped. |
+
+### 3.5 Key Edge Cases & Mitigations
+- **YouTube Data API Quota Limits (10,000 units/day default):**
+  - A search query costs 100 units, while fetching video details costs 1 unit.
+  - *Mitigation:* Cache search queries in Redis for 24 hours; support direct URL paste (only 1 unit); debounce search input (500ms); show cached popular tracks.
+- **Unplayable / Region-Blocked Videos:**
+  - If the host's YouTube IFrame fires `onError` (codes `100`, `101`, `150`), automatically mark the track as `SKIPPED`, notify the room ("Video unavailable — skipping"), and advance to the next highest-voted song.
+- **Host Disconnects Accidentally:**
+  - Keep the room alive for a 5-minute grace period so the host can refresh/reconnect using their `hostToken`. If they don't return, allow optional host transfer or clean pause.
+- **Vote Manipulation / Spam:**
+  - Enforce 1 active vote per `(participantId, queueItemId)` in Classic mode; rate-limit `queue:add` and `queue:vote` per IP/socket in Redis.
+
+---
+
+## 4. Software Development Life Cycle (SDLC) Plan
+
+This project follows an **Iterative Agile SDLC** divided into 6 formal stages, with Development broken into 4 incremental delivery phases.
+
+```mermaid
+flowchart LR
+    S1["1. Planning &\nRequirements"] --> S2["2. System &\nUI/UX Design"]
+    S2 --> S3["3. Iterative\nDevelopment\n(Phases 1–4)"]
+    S3 --> S4["4. Testing &\nQA"]
+    S4 --> S5["5. Deployment &\nDevOps"]
+    S5 --> S6["6. Maintenance &\nMonitoring"]
+    S6 -.->|"Feedback Loop"| S1
+```
+
+### Stage 1: Planning & Requirements Analysis
+- Finalize MVP scope vs. post-MVP features (use Section 2 as the baseline SRS).
+- Set up Google Cloud Console project and obtain a **YouTube Data API v3** key.
+- Define non-functional requirements:
+  - Vote-to-broadcast latency: `< 300ms`
+  - Support at least `50 concurrent users` per room smoothly
+  - Mobile-first Lighthouse usability score `>= 90`
+
+### Stage 2: System Architecture & UI/UX Design
+- Create wireframes for 4 core screens:
+  1. **Landing / Create or Join Room**
+  2. **Host View** (YouTube Player + Controls + Queue + QR Invite Drawer)
+  3. **Guest Mobile View** (Now Playing Banner + Up Next Vote Cards + Sticky "Add Song" Search Sheet)
+  4. **TV / Party Mode & Party Wrapped Card**
+- Finalize PostgreSQL schema (Prisma/Drizzle migrations), REST OpenAPI spec, and Socket.IO TypeScript event contracts.
+- Set up monorepo structure (`/apps/web`, `/apps/server`, `/packages/shared-types`).
+
+### Stage 3: Iterative Development (Phases 1–4)
+
+#### Phase 1 — Core MVP (Functional Social Jukebox)
+- Room creation, join-by-code/link, and persistent guest session tokens.
+- YouTube URL paste + YouTube Data API search with Redis caching.
+- Live voting queue with deterministic sorting (`netVotes DESC, addedAt ASC`).
+- Host Speaker Mode using YouTube IFrame Player API with auto-advance when a song ends.
+- Basic Admin controls (play, pause, skip, remove song, lock queue).
+
+#### Phase 2 — Real-Time Polish & Playback Differentiation
+- QR code generator modal for instant room joining.
+- Admin **YouTube Playlist URL import** (bulk seed queue).
+- **SponsorBlock API integration** for automatic non-music intro/outro skipping.
+- **Synced "Listen Together" Mode** (host toggle, server timestamp sync, drift correction, guest "Tap to Unmute" prompt).
+- Error recovery (auto-skip unplayable videos, host reconnect grace period).
+
+#### Phase 3 — Gamification, Social & Party Experience
+- **Vote-Token Economy ("Super-Boost")** and **DJ Karma** leaderboard.
+- **Tug-of-War Skip Bar** (Skip vs. Keep Playing counter-votes).
+- Live floating emoji reactions.
+- Dedicated **TV / Party Display Mode** (`/room/:code/tv`).
+- **End-of-Session "Party Wrapped"** summary card + playlist export.
+
+#### Phase 4 — Growth, Multi-Source & Mobile App
+- **Spotify / Apple Music link auto-resolution** to YouTube tracks.
+- Optional **AI Vibe Guardrail** & **Auto-DJ Filler**.
+- PWA enhancements (installable icon, offline shell, share-target support).
+- **Native Mobile App** (React Native / Expo) connecting to the existing REST + Socket.IO backend.
+
+### Stage 4: Testing & Quality Assurance
+- **Unit Tests (Vitest/Jest):** Queue sorting tie-breakers, vote-token math, skip threshold calculations, YouTube URL parser, SponsorBlock segment matcher.
+- **Integration Tests:** REST endpoints + Socket.IO room lifecycle (2+ simulated clients adding songs and voting concurrently).
+- **Real-Device & Cross-Browser QA:**
+  - Test iOS Safari and Android Chrome mobile layouts & autoplay restrictions.
+  - Test network drop/reconnect behavior on mobile data.
+  - Test YouTube IFrame error handling (deleted/non-embeddable videos).
+- **Load Testing:** Simulate 50+ concurrent WebSocket users voting in a single room (using Artillery or k6) to verify `< 300ms` broadcast latency.
+
+### Stage 5: Deployment & DevOps
+- **CI/CD (GitHub Actions):** Automated lint, typecheck, unit tests, and build verification on every pull request.
+- **Hosting (Low-Cost Starter Setup):**
+  - Frontend (`Next.js`): **Vercel** or **Cloudflare Pages**
+  - Backend (`Node.js + Socket.IO`): **Render**, **Railway**, or **Fly.io** (must support persistent WebSockets)
+  - Database & Cache: **Supabase / Neon** (PostgreSQL) + **Upstash** (Redis)
+- **Observability:** Structured backend logging (Pino), error tracking (Sentry), and YouTube API quota usage alerts.
+
+### Stage 6: Maintenance & Post-Launch Iteration
+- Monitor YouTube API quota consumption and tune Redis cache TTLs.
+- Gather real user feedback from test parties/hangouts (e.g., optimal token refill rate, skip threshold tuning).
+- Security patches, dependency updates, and iterative rollout of Phase 4 features.
+
+---
+
+## 5. Milestones & Roadmap
+
+| Milestone | SDLC Phase | Target Duration | Key Deliverables | Definition of Done (Exit Criteria) |
+| :--- | :--- | :--- | :--- | :--- |
+| **M1: Blueprint Ready** | Planning & Design | Week 1 | SRS finalized, wireframes, DB schema, Socket.IO contract, monorepo scaffold, YouTube API key active. | Repo builds cleanly; DB migrations run locally; all event types shared in `/packages/shared-types`. |
+| **M2: Alpha Core** | Dev — Phase 1 | Weeks 2–3 | Create/join rooms, add YouTube URLs/search, real-time voting queue, Host YouTube player auto-advance. | 2+ browsers can join a room, add songs, vote a song into #2, and watch it play next automatically. |
+| **M3: Beta Playback** | Dev — Phase 2 | Week 4 | QR code invites, playlist import, SponsorBlock auto-trim, Synced Listen-Together mode, error auto-skip. | Playlist imports cleanly; non-music intros auto-skip; remote devices stay within 1.5s sync. |
+| **M4: Feature Complete (v1)** | Dev — Phase 3 | Weeks 5–6 | Vote tokens, DJ Karma, Tug-of-War skip bar, TV Display mode, Party Wrapped recap. | Full end-to-end party session runs smoothly from QR join to Party Wrapped summary. |
+| **M5: QA & Hardening** | Testing & QA | Week 7 | Unit + Socket.IO integration tests, mobile browser QA, rate limiting, load test (50 users/room). | All automated tests pass; 0 critical bugs on iOS Safari & Android Chrome; `< 300ms` vote latency. |
+| **M6: Public Launch (v1.0)** | Deployment | Week 8 | Production CI/CD, hosted frontend/backend/DB/Redis, monitoring & quota alerts live. | Live public URL tested with a real group of 5–10 friends; zero downtime during session. |
+| **M7: Smart & Multi-Source** | Dev — Phase 4 | Weeks 9–10 | Spotify link auto-match, AI Vibe Check / Auto-DJ, PWA installability. | Pasting a Spotify track URL queues the matching YouTube song seamlessly. |
+| **M8: Mobile Companion** | Dev — Phase 4 | Weeks 11–14 | React Native / Expo app connected to existing backend API & WebSockets. | App builds for iOS/Android test tracks and syncs live with web rooms. |
+
+---
+
+## 6. Suggested Repository Structure
+
+```text
+music-jukebox/
+├── apps/
+│   ├── web/                  # Next.js + Tailwind (Host UI, Guest Mobile UI, TV Mode)
+│   └── server/               # Node.js + Fastify + Socket.IO + Prisma
+├── packages/
+│   └── shared/               # Shared TypeScript interfaces (Room, QueueItem, Socket events)
+├── docs/
+│   └── PROJECT_DOCUMENTATION.md
+├── docker-compose.yml        # Local PostgreSQL + Redis for development
+└── package.json              # Workspace root (pnpm / Turborepo)
+```

@@ -1,0 +1,105 @@
+import type {
+  Participant,
+  PlaybackMode,
+  PlaybackState,
+  QueueItem,
+  RoomSettings,
+  RoomSnapshot,
+  SkipVoteState,
+  VotingMode,
+  WrappedSummary,
+} from "./types.js";
+
+export interface JoinRoomPayload {
+  roomCode: string;
+  nickname: string;
+  guestToken?: string;
+}
+
+export interface AddSongPayload {
+  roomCode: string;
+  urlOrId: string;
+  title?: string;
+  channelName?: string;
+  durationSec?: number;
+}
+
+export interface ImportPlaylistPayload {
+  roomCode: string;
+  playlistUrlOrId: string;
+}
+
+export interface VoteSongPayload {
+  roomCode: string;
+  queueItemId: string;
+  /** +1 for upvote, -1 for downvote, 0 to remove vote (Classic mode) */
+  delta: number;
+}
+
+export interface PlaybackControlPayload {
+  roomCode: string;
+  action: "play" | "pause" | "skip" | "seek" | "ended";
+  offsetSec?: number;
+}
+
+export interface SkipVotePayload {
+  roomCode: string;
+  choice: "skip" | "keep";
+}
+
+export interface UpdateSettingsPayload {
+  roomCode: string;
+  playbackMode?: PlaybackMode;
+  votingMode?: VotingMode;
+  settings?: Partial<RoomSettings>;
+}
+
+export interface RemoveSongPayload {
+  roomCode: string;
+  queueItemId: string;
+}
+
+export interface ReactionPayload {
+  roomCode: string;
+  emoji: string;
+}
+
+export interface ActionAck<T = undefined> {
+  ok: boolean;
+  error?: string;
+  data?: T;
+}
+
+export interface ClientToServerEvents {
+  "room:join": (
+    payload: JoinRoomPayload,
+    ack: (res: ActionAck<{ snapshot: RoomSnapshot; guestToken: string }>) => void
+  ) => void;
+  "queue:add": (payload: AddSongPayload, ack: (res: ActionAck<{ item: QueueItem }>) => void) => void;
+  "queue:import_playlist": (
+    payload: ImportPlaylistPayload,
+    ack: (res: ActionAck<{ addedCount: number; skippedCount: number }>) => void
+  ) => void;
+  "queue:vote": (payload: VoteSongPayload, ack: (res: ActionAck) => void) => void;
+  "queue:remove": (payload: RemoveSongPayload, ack: (res: ActionAck) => void) => void;
+  "playback:control": (payload: PlaybackControlPayload, ack: (res: ActionAck) => void) => void;
+  "playback:skip_vote": (payload: SkipVotePayload, ack: (res: ActionAck) => void) => void;
+  "room:update_settings": (payload: UpdateSettingsPayload, ack: (res: ActionAck) => void) => void;
+  "room:end": (payload: { roomCode: string }, ack: (res: ActionAck<{ wrapped: WrappedSummary }>) => void) => void;
+  "reaction:send": (payload: ReactionPayload) => void;
+}
+
+export interface ServerToClientEvents {
+  "room:participants": (payload: { participants: Participant[] }) => void;
+  "room:host_status": (payload: { hostConnected: boolean; graceEndsAtMs?: number }) => void;
+  "room:settings_updated": (payload: {
+    playbackMode: PlaybackMode;
+    votingMode: VotingMode;
+    settings: RoomSettings;
+  }) => void;
+  "queue:updated": (payload: { queue: QueueItem[] }) => void;
+  "playback:updated": (payload: { playback: PlaybackState; serverNowMs: number }) => void;
+  "skip:updated": (payload: { skipState: SkipVoteState }) => void;
+  "reaction:received": (payload: { emoji: string; nickname: string; id: string }) => void;
+  "room:ended": (payload: { wrapped: WrappedSummary }) => void;
+}

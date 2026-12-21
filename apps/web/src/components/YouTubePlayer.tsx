@@ -1,0 +1,348 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Volume2 } from "lucide-react";
+import type { SkipSegment } from "@vibequeue/shared";
+
+interface YTPlayer {
+  loadVideoById: (videoId: string, startSeconds?: number) => void;
+  playVideo: () => void;
+  pauseVideo: () => void;
+  seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
+  mute: () => void;
+  unMute: () => void;
+  getCurrentTime: () => number;
+  getDuration: () => number;
+  getPlayerState: () => number;
+  destroy: () => void;
+}
+
+interface YTPlayerEvent {
+  target: YTPlayer;
+  data: number;
+}
+
+interface YTNamespace {
+  Player: new (
+    element: HTMLElement,
+    options: {
+      videoId: string;
+      playerVars?: Record<string, string | number>;
+      events?: {
+        onReady?: (event: { target: YTPlayer }) => void;
+        onStateChange?: (event: YTPlayerEvent) => void;
+        onError?: (event: YTPlayerEvent) => void;
+      };
+    }
+  ) => YTPlayer;
+  PlayerState: {
+    UNSTARTED: number;
+    ENDED: number;
+    PLAYING: number;
+    PAUSED: number;
+    BUFFERING: number;
+    CUED: number;
+  };
+}
+
+declare global {
+  interface Window {
+    YT?: YTNamespace;
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+let ytApiPromise: Promise<YTNamespace> | null = null;
+
+function loadYouTubeIframeApi(): Promise<YTNamespace> {
+  if (typeof window === "undefined") {
+    return Promise.reject(new Error("Window not available"));
+  }
+  if (window.YT?.Player) {
+    return Promise.resolve(window.YT);
+  }
+  if (ytApiPromise) {
+    return ytApiPromise;
+  }
+
+  ytApiPromise = new Promise<YTNamespace>((resolve) => {
+    const prevCallback = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      prevCallback?.();
+      if (window.YT) resolve(window.YT);
+    };
+
+    const existing = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
+    if (!existing) {
+      const script = document.createElement("script");
+      script.src = "https://www.youtube.com/iframe_api";
+      script.async = true;
+      document.head.appendChild(script);
+    }
+  });
+
+  return ytApiPromise;
+}
+
+interface YouTubePlayerProps {
+  mode: "host" | "synced_guest";
+  videoId: string;
+  isPlaying: boolean;
+  offsetSec: number;
+  startedAtServerMs: number;
+  serverTimeOffsetMs: number;
+  skipSegments: SkipSegment[];
+  sponsorBlockEnabled: boolean;
+  onEnded?: () => void;
+  onError?: (code: number) => void;
+  onPlayStateChange?: (playing: boolean, currentTimeSec: number) => void;
+  onSponsorSkip?: (segment: SkipSegment) => void;
+}
+
+export function YouTubePlayer({
+  mode,
+  videoId,
+  isPlaying,
+  offsetSec,
+  startedAtServerMs,
+  serverTimeOffsetMs,
+  skipSegments,
+  sponsorBlockEnabled,
+  onEnded,
+  onError,
+  onPlayStateChange,
+  onSponsorSkip,
+}: YouTubePlayerProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const playerRef = useRef<YTPlayer | null>(null);
+  const readyRef = useRef(false);
+  const currentVideoIdRef = useRef(videoId);
+  const lastRemoteIsPlayingRef = useRef(isPlaying);
+  const lastSkippedSegmentKeyRef = useRef<string | null>(null);
+  const [guestUnlocked, setGuestUnlocked] = useState(mode === "host");
+
+  const syncRef = useRef({
+    mode,
+    isPlaying,
+    offsetSec,
+    startedAtServerMs,
+    serverTimeOffsetMs,
+    skipSegments,
+    sponsorBlockEnabled,
+    guestUnlocked,
+  });
+  syncRef.current = {
+    mode,
+    isPlaying,
+    offsetSec,
+    startedAtServerMs,
+    serverTimeOffsetMs,
+    skipSegments,
+    sponsorBlockEnabled,
+    guestUnlocked,
+  };
+
+  const callbacksRef = useRef({ onEnded, onError, onPlayStateChange, onSponsorSkip });
+  callbacksRef.current = { onEnded, onError, onPlayStateChange, onSponsorSkip };
+
+  const computeTargetSec = () => {
+    const s = syncRef.current;
+    if (!s.isPlaying) return Math.max(0, s.offsetSec);
+    const approxServerNow = Date.now() + s.serverTimeOffsetMs;
+    return Math.max(0, s.offsetSec + (approxServerNow - s.startedAtServerMs) / 1000);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    loadYouTubeIframeApi()
+      .then((YT) => {
+        if (cancelled || !containerRef.current) return;
+
+        const mountNode = document.createElement("div");
+        containerRef.current.innerHTML = "";
+        containerRef.current.appendChild(mountNode);
+
+        const initialStart = Math.floor(computeTargetSec());
+        const isGuest = syncRef.current.mode === "synced_guest";
+
+        const player = new YT.Player(mountNode, {
+          videoId: currentVideoIdRef.current,
+          playerVars: {
+            autoplay: !isGuest && syncRef.current.isPlaying ? 1 : 0,
+            start: initialStart,
+            rel: 0,
+            modestbranding: 1,
+            playsinline: 1,
+            controls: isGuest ? 0 : 1,
+          },
+          events: {
+            onReady: () => {
+              readyRef.current = true;
+              const s = syncRef.current;
+              if (s.mode === "host") {
+                if (s.isPlaying) player.playVideo();
+                else player.pauseVideo();
+              } else if (s.guestUnlocked) {
+                player.seekTo(computeTargetSec(), true);
+                player.unMute();
+                if (s.isPlaying) player.playVideo();
+                else player.pauseVideo();
+              } else {
+                player.mute();
+                player.pauseVideo();
+              }
+            },
+            onStateChange: (event) => {
+              if (syncRef.current.mode !== "host") return;
+              const state = event.data;
+              if (state === YT.PlayerState.ENDED) {
+                callbacksRef.current.onEnded?.();
+              } else if (state === YT.PlayerState.PLAYING) {
+                if (!lastRemoteIsPlayingRef.current) {
+                  lastRemoteIsPlayingRef.current = true;
+                  callbacksRef.current.onPlayStateChange?.(true, event.target.getCurrentTime());
+                }
+              } else if (state === YT.PlayerState.PAUSED) {
+                if (lastRemoteIsPlayingRef.current) {
+                  lastRemoteIsPlayingRef.current = false;
+                  callbacksRef.current.onPlayStateChange?.(false, event.target.getCurrentTime());
+                }
+              }
+            },
+            onError: (event) => {
+              if (syncRef.current.mode === "host") {
+                callbacksRef.current.onError?.(event.data);
+              }
+            },
+          },
+        });
+
+        playerRef.current = player;
+      })
+      .catch(() => {
+        // Ignore SSR or script load errors
+      });
+
+    return () => {
+      cancelled = true;
+      readyRef.current = false;
+      playerRef.current?.destroy();
+      playerRef.current = null;
+    };
+  }, []);
+
+  // Load a new video when videoId changes
+  useEffect(() => {
+    if (currentVideoIdRef.current === videoId) return;
+    currentVideoIdRef.current = videoId;
+    lastSkippedSegmentKeyRef.current = null;
+    if (readyRef.current && playerRef.current) {
+      const startSec = mode === "synced_guest" ? computeTargetSec() : 0;
+      playerRef.current.loadVideoById(videoId, startSec);
+      if (!isPlaying || (mode === "synced_guest" && !guestUnlocked)) {
+        playerRef.current.pauseVideo();
+      }
+    }
+  }, [videoId, isPlaying, mode, guestUnlocked]);
+
+  // Sync play/pause commands from server
+  useEffect(() => {
+    lastRemoteIsPlayingRef.current = isPlaying;
+    if (!readyRef.current || !playerRef.current) return;
+    if (mode === "synced_guest" && !guestUnlocked) return;
+
+    const state = playerRef.current.getPlayerState?.();
+    if (isPlaying) {
+      if (mode === "synced_guest") {
+        const target = computeTargetSec();
+        const current = playerRef.current.getCurrentTime?.() ?? 0;
+        if (Math.abs(current - target) > 1.5) {
+          playerRef.current.seekTo(target, true);
+        }
+      }
+      if (state !== 1) playerRef.current.playVideo();
+    } else if (state === 1) {
+      playerRef.current.pauseVideo();
+    }
+  }, [isPlaying, offsetSec, startedAtServerMs, mode, guestUnlocked]);
+
+  // SponsorBlock auto-trim polling (500ms)
+  useEffect(() => {
+    if (!sponsorBlockEnabled || skipSegments.length === 0) return;
+
+    const timer = setInterval(() => {
+      if (!readyRef.current || !playerRef.current) return;
+      const s = syncRef.current;
+      if (!s.isPlaying || (s.mode === "synced_guest" && !s.guestUnlocked)) return;
+      if (playerRef.current.getPlayerState?.() !== 1) return;
+
+      const nowSec = playerRef.current.getCurrentTime?.() ?? 0;
+      const totalDur = playerRef.current.getDuration?.() ?? 0;
+
+      for (const seg of s.skipSegments) {
+        if (nowSec >= seg.start && nowSec < seg.end - 0.5) {
+          const segKey = `${currentVideoIdRef.current}:${seg.start}-${seg.end}`;
+          if (lastSkippedSegmentKeyRef.current === segKey) break;
+          lastSkippedSegmentKeyRef.current = segKey;
+
+          callbacksRef.current.onSponsorSkip?.(seg);
+          if (totalDur > 0 && seg.end >= totalDur - 2 && s.mode === "host") {
+            callbacksRef.current.onEnded?.();
+          } else {
+            playerRef.current.seekTo(seg.end, true);
+          }
+          break;
+        }
+      }
+    }, 500);
+
+    return () => clearInterval(timer);
+  }, [sponsorBlockEnabled, skipSegments]);
+
+  // Drift correction heartbeat every 5 seconds in Synced "Listen Together" mode
+  useEffect(() => {
+    if (mode !== "synced_guest" || !guestUnlocked) return;
+
+    const timer = setInterval(() => {
+      if (!readyRef.current || !playerRef.current || !syncRef.current.isPlaying) return;
+      const target = computeTargetSec();
+      const current = playerRef.current.getCurrentTime?.() ?? 0;
+      if (Math.abs(current - target) > 1.5) {
+        playerRef.current.seekTo(target, true);
+      }
+    }, 5000);
+
+    return () => clearInterval(timer);
+  }, [mode, guestUnlocked]);
+
+  function handleGuestUnlock() {
+    setGuestUnlocked(true);
+    if (readyRef.current && playerRef.current) {
+      playerRef.current.unMute();
+      playerRef.current.seekTo(computeTargetSec(), true);
+      if (isPlaying) {
+        playerRef.current.playVideo();
+      }
+    }
+  }
+
+  return (
+    <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black sm:w-80">
+      <div ref={containerRef} className="h-full w-full [&>iframe]:h-full [&>iframe]:w-full" />
+      {mode === "synced_guest" && !guestUnlocked && (
+        <button
+          type="button"
+          onClick={handleGuestUnlock}
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-zinc-950/80 text-white backdrop-blur-xs transition hover:bg-zinc-950/70"
+        >
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-violet-600 shadow-lg">
+            <Volume2 className="h-6 w-6" />
+          </span>
+          <span className="text-sm font-semibold">Tap to Join &amp; Unmute</span>
+          <span className="text-xs text-zinc-400">Synced Listen-Together Mode</span>
+        </button>
+      )}
+    </div>
+  );
+}
