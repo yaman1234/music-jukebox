@@ -2,7 +2,7 @@
 
 > **Working Title:** VibeQueue (Collaborative YouTube Jukebox)  
 > **Platform Strategy:** Mobile-First Web App (PWA) first → Native Mobile App (React Native / Flutter) in Phase 4  
-> **Document Version:** 1.0  
+> **Document Version:** 1.2 *(Phases 1–3 + Auto-DJ, Mood Presets, Synced Lyrics, Mystery Mode, Co-Host, Dedications, Audio-Only Sync, Private PINs & PostgreSQL Persistence Complete)*  
 
 ---
 
@@ -216,21 +216,42 @@ Vote
 └── updatedAt (Timestamp)
 ```
 
-### 3.4 Real-Time WebSocket Event Contract
+### 3.4 REST & Real-Time WebSocket Contract
+
+#### REST Endpoints (`apps/server`)
+| Method & Path | Description |
+| :--- | :--- |
+| `GET /health` | Server health check + PostgreSQL status (`connected` or `in-memory`). |
+| `POST /api/rooms` | Creates a new room and returns `{ room, host, hostToken }`. |
+| `GET /api/rooms/:code` | Returns room metadata, online count, queued count, and played count (falls back to PostgreSQL for ended rooms). |
+| `GET /api/rooms/:code/wrapped` | Returns permanent Party Wrapped summary and played tracklist from memory or PostgreSQL. |
+| `GET /api/youtube/search?q=...` | Searches embeddable, non-live YouTube tracks via YouTube Data API v3 (24h cached). |
+| `GET /api/lyrics?title=...&channel=...` | Fetches synced LRC or plain lyrics from LRCLIB (free, no API key, 24h cached). |
+
+#### Real-Time WebSocket Events (Socket.IO)
 
 | Direction | Event Name | Payload | Description |
 | :--- | :--- | :--- | :--- |
-| Client → Server | `room:join` | `{ roomCode, nickname, guestToken? }` | Joins Socket.IO room; returns full room snapshot. |
-| Client → Server | `queue:add` | `{ youtubeVideoId }` or `{ url }` | Validates and adds track to queue. |
-| Client → Server | `queue:vote` | `{ queueItemId, delta }` | Casts upvote/downvote or spends tokens. |
-| Client → Server | `playback:control` | `{ action: "play"\|"pause"\|"skip"\|"seek", offsetSec? }` | Admin-only playback control. |
-| Client → Server | `playback:skip_vote` | `{ choice: "skip" \| "keep" }` | Casts tug-of-war skip/keep vote. |
-| Client → Server | `reaction:send` | `{ emoji }` | Broadcasts floating live reaction. |
-| Server → Client | `room:state` | `{ room, participants, nowPlaying, queue, playbackState }` | Full initial/resync state. |
+| Client → Server | `room:join` | `{ roomCode, nickname, guestToken? }` | Joins Socket.IO room; returns full `RoomSnapshot` and reconnect token. |
+| Client → Server | `queue:add` | `{ roomCode, urlOrId, title?, channelName?, durationSec? }` | Validates video (embeddable, non-live, duration, duplicates), fetches SponsorBlock segments, and queues track. |
+| Client → Server | `queue:import_playlist` | `{ roomCode, playlistUrlOrId }` | Admin-only bulk import (up to 25 tracks) from a YouTube playlist URL. |
+| Client → Server | `queue:vote` | `{ roomCode, queueItemId, delta }` | Casts Classic upvote/downvote or spends Vibe Tokens (`+1` / `+3` Super-Boost); updates DJ Karma. |
+| Client → Server | `queue:remove` | `{ roomCode, queueItemId }` | Removes a track (Host or original submitter). |
+| Client → Server | `playback:control` | `{ roomCode, action: "play"\|"pause"\|"skip"\|"seek"\|"ended", offsetSec? }` | Admin-only playback control & auto-advance trigger. |
+| Client → Server | `playback:skip_vote` | `{ roomCode, choice: "skip" \| "keep" }` | Casts or toggles off a tug-of-war skip/keep vote. |
+| Client → Server | `room:update_settings` | `{ roomCode, playbackMode?, votingMode?, settings? }` | Admin-only room rules, Host/Synced mode, Classic/Tokens mode, Queue Lock, and SponsorBlock toggle. |
+| Client → Server | `participant:set_role` | `{ roomCode, targetParticipantId, action }` | Admin-only Co-Host promotion/demotion or full Host transfer ("Pass the Mic"). |
+| Client → Server | `room:end` | `{ roomCode }` | Admin-only session end; compiles and broadcasts Party Wrapped. |
+| Client → Server | `reaction:send` | `{ roomCode, emoji }` | Broadcasts floating live emoji reaction. |
+| Server → Client | `room:mystery_reveal` | `{ trackTitle, addedByNickname, bonusKarma }` | Reveals the Mystery DJ and bonus karma when a track finishes in Blind/Mystery Mode. |
+| Server → Client | `room:participants` | `{ participants }` | Updates online roster, Vibe Token balances, and DJ Karma leaderboard. |
+| Server → Client | `room:host_status` | `{ hostConnected, graceEndsAtMs? }` | Notifies guests when the host disconnects/reconnects (5-minute grace period). |
+| Server → Client | `room:settings_updated` | `{ playbackMode, votingMode, settings }` | Syncs updated room rules and modes to all clients. |
 | Server → Client | `queue:updated` | `{ queue }` | Broadcast sorted Up Next list after any add/vote/remove. |
-| Server → Client | `playback:updated` | `{ nowPlaying, isPlaying, startedAtServerMs, offsetSec }` | Syncs host/guest players and progress bars. |
-| Server → Client | `skip:updated` | `{ skipCount, keepCount, requiredNetSkips }` | Updates live tug-of-war bar. |
-| Server → Client | `room:ended` | `{ wrappedSummary }` | Notifies all users and displays Party Wrapped. |
+| Server → Client | `playback:updated` | `{ playback, serverNowMs }` | Syncs host/guest players, timestamps, and progress bars. |
+| Server → Client | `skip:updated` | `{ skipState }` | Updates live tug-of-war skip bar. |
+| Server → Client | `reaction:received` | `{ id, emoji, nickname }` | Triggers floating emoji animation on room & TV screens. |
+| Server → Client | `room:ended` | `{ wrapped }` | Notifies all users and displays Party Wrapped + YouTube playlist export. |
 
 ### 3.5 Key Edge Cases & Mitigations
 - **YouTube Data API Quota Limits (10,000 units/day default):**
@@ -331,30 +352,45 @@ flowchart LR
 
 ## 5. Milestones & Roadmap
 
-| Milestone | SDLC Phase | Target Duration | Key Deliverables | Definition of Done (Exit Criteria) |
+| Milestone | SDLC Phase | Status | Key Deliverables | Definition of Done (Exit Criteria) |
 | :--- | :--- | :--- | :--- | :--- |
-| **M1: Blueprint Ready** | Planning & Design | Week 1 | SRS finalized, wireframes, DB schema, Socket.IO contract, monorepo scaffold, YouTube API key active. | Repo builds cleanly; DB migrations run locally; all event types shared in `/packages/shared-types`. |
-| **M2: Alpha Core** | Dev — Phase 1 | Weeks 2–3 | Create/join rooms, add YouTube URLs/search, real-time voting queue, Host YouTube player auto-advance. | 2+ browsers can join a room, add songs, vote a song into #2, and watch it play next automatically. |
-| **M3: Beta Playback** | Dev — Phase 2 | Week 4 | QR code invites, playlist import, SponsorBlock auto-trim, Synced Listen-Together mode, error auto-skip. | Playlist imports cleanly; non-music intros auto-skip; remote devices stay within 1.5s sync. |
-| **M4: Feature Complete (v1)** | Dev — Phase 3 | Weeks 5–6 | Vote tokens, DJ Karma, Tug-of-War skip bar, TV Display mode, Party Wrapped recap. | Full end-to-end party session runs smoothly from QR join to Party Wrapped summary. |
-| **M5: QA & Hardening** | Testing & QA | Week 7 | Unit + Socket.IO integration tests, mobile browser QA, rate limiting, load test (50 users/room). | All automated tests pass; 0 critical bugs on iOS Safari & Android Chrome; `< 300ms` vote latency. |
-| **M6: Public Launch (v1.0)** | Deployment | Week 8 | Production CI/CD, hosted frontend/backend/DB/Redis, monitoring & quota alerts live. | Live public URL tested with a real group of 5–10 friends; zero downtime during session. |
-| **M7: Smart & Multi-Source** | Dev — Phase 4 | Weeks 9–10 | Spotify link auto-match, AI Vibe Check / Auto-DJ, PWA installability. | Pasting a Spotify track URL queues the matching YouTube song seamlessly. |
-| **M8: Mobile Companion** | Dev — Phase 4 | Weeks 11–14 | React Native / Expo app connected to existing backend API & WebSockets. | App builds for iOS/Android test tracks and syncs live with web rooms. |
+| **M1: Blueprint Ready** | Planning & Design | **Done** | SRS finalized, DB schema, Socket.IO contract, monorepo scaffold, YouTube API key active. | Repo builds cleanly; DB tables auto-create; all event types shared in `/packages/shared`. |
+| **M2: Alpha Core** | Dev — Phase 1 | **Done** | Create/join rooms, add YouTube URLs/search, real-time voting queue, Host YouTube IFrame Player auto-advance, Admin controls. | 2+ browsers can join a room, add songs, vote a song into #2, and watch it play next automatically. |
+| **M3: Beta Playback** | Dev — Phase 2 | **Done** | QR code invites, playlist import, SponsorBlock auto-trim, Synced Listen-Together mode, error auto-skip, 5m host reconnect grace period. | Playlist imports cleanly; non-music intros auto-skip; remote devices stay within 1.5s sync. |
+| **M4: Feature Complete (v1)** | Dev — Phase 3 | **Done** | Vote tokens, DJ Karma, Tug-of-War skip bar, live reactions, TV Display mode (`/tv`), Party Wrapped (`/wrapped`), Recent Parties history, one-click YouTube playlist export, PostgreSQL persistence. | Full end-to-end party session runs smoothly from QR join to persistent Party Wrapped summary. |
+| **M5: QA & Hardening** | Testing & QA | **In Progress** | Vitest unit + multi-client Socket.IO integration tests (done), mobile browser QA, rate limiting, load testing (50 users/room). | All automated tests pass; 0 critical bugs on iOS Safari & Android Chrome; `< 300ms` vote latency. |
+| **M6: Public Launch (v1.0)** | Deployment | **Planned** | Production CI/CD, hosted frontend/backend/DB/Redis, monitoring & quota alerts live. | Live public URL tested with a real group of 5–10 friends; zero downtime during session. |
+| **M7: Smart & Multi-Source** | Dev — Phase 4 | **Planned** | Spotify link auto-match, AI Vibe Check / Auto-DJ, PWA installability. | Pasting a Spotify track URL queues the matching YouTube song seamlessly. |
+| **M8: Mobile Companion** | Dev — Phase 4 | **Planned** | React Native / Expo app connected to existing backend API & WebSockets. | App builds for iOS/Android test tracks and syncs live with web rooms. |
 
 ---
 
-## 6. Suggested Repository Structure
+## 6. Repository Structure
 
 ```text
 music-jukebox/
 ├── apps/
-│   ├── web/                  # Next.js + Tailwind (Host UI, Guest Mobile UI, TV Mode)
-│   └── server/               # Node.js + Fastify + Socket.IO + Prisma
+│   ├── web/                          # Next.js 15 + Tailwind v4 (Home, Room, TV Mode, Wrapped)
+│   │   └── src/
+│   │       ├── app/
+│   │       │   ├── page.tsx          # Create/Join + Recent Parties history
+│   │       │   └── room/[code]/
+│   │       │       ├── page.tsx      # Host & Guest live room
+│   │       │       ├── tv/page.tsx   # Full-screen TV / Party Display
+│   │       │       └── wrapped/      # Permanent shareable Party Wrapped recap
+│   │       ├── components/           # YouTubePlayer, AddSongPanel, QrInviteModal, SkipTugOfWar, FloatingReactions, PartyWrappedModal
+│   │       └── lib/recentRooms.ts    # Zero-signin localStorage history
+│   └── server/                       # Node.js + Fastify + Socket.IO + pg
+│       └── src/
+│           ├── db/postgres.ts        # PostgreSQL persistence & auto-schema
+│           ├── services/             # youtube.ts & sponsorblock.ts
+│           ├── store/                # roomStore.ts + unit tests
+│           ├── server.ts             # Fastify + Socket.IO factory + integration tests
+│           └── index.ts              # Server entrypoint
 ├── packages/
-│   └── shared/               # Shared TypeScript interfaces (Room, QueueItem, Socket events)
-├── docs/
-│   └── PROJECT_DOCUMENTATION.md
-├── docker-compose.yml        # Local PostgreSQL + Redis for development
-└── package.json              # Workspace root (pnpm / Turborepo)
+│   └── shared/                       # Shared TypeScript interfaces, Socket events, YouTube helpers + tests
+├── docker-compose.yml                # Optional local PostgreSQL + Redis
+├── PROJECT_DOCUMENTATION.md          # Complete architecture & SDLC spec
+├── guide.md                          # Quick-start status & run guide
+└── package.json                      # Workspace root (npm workspaces + Vitest)
 ```

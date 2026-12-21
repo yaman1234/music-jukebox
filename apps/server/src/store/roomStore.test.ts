@@ -1,0 +1,274 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { RoomStore } from "./roomStore.js";
+import { parseIso8601Duration } from "../services/youtube.js";
+import { cleanTrackQuery, parseLrc } from "../services/lyrics.js";
+
+// Mock external YouTube & SponsorBlock HTTP calls for deterministic unit tests
+vi.mock("../services/youtube.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/youtube.js")>();
+  return {
+    ...actual,
+    fetchYouTubeVideoDetails: vi.fn(async (videoId: string) => ({
+      videoId,
+      title: `Track ${videoId}`,
+      channelName: "Test Channel",
+      thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      durationSec: videoId === "LONGVIDEO11" ? 9999 : 200,
+      embeddable: videoId !== "NOEMBED1234",
+      isLive: videoId === "LIVESTREAM1",
+    })),
+  };
+});
+
+vi.mock("../services/sponsorblock.js", () => ({
+  fetchSkipSegments: vi.fn(async () => [{ start: 0, end: 15, category: "intro" }]),
+}));
+
+describe("parseIso8601Duration", () => {
+  it("parses YouTube ISO durations accurately", () => {
+    expect(parseIso8601Duration("PT4M13S")).toBe(253);
+    expect(parseIso8601Duration("PT1H2M3S")).toBe(3723);
+    expect(parseIso8601Duration("PT45S")).toBe(45);
+    expect(parseIso8601Duration(undefined)).toBe(0);
+    expect(parseIso8601Duration("INVALID")).toBe(0);
+  });
+});
+
+describe("RoomStore core logic", () => {
+  let store: RoomStore;
+
+  beforeEach(() => {
+    store = new RoomStore();
+  });
+
+  it("creates rooms, reconnects host by token, and rejects non-existent rooms", () => {
+    const { room, host, hostToken } = store.createRoom("Friday Mix", "DJ Host");
+    expect(room.code).toMatch(/^VIBE-[A-Z0-9]{4}$/);
+    expect(host.role).toBe("ADMIN");
+
+    const joined = store.joinRoom(room.code, "DJ Host", hostToken);
+    expect("error" in joined).toBe(false);
+    if (!("error" in joined)) {
+      expect(joined.participant.id).toBe(host.id);
+      expect(joined.participant.role).toBe("ADMIN");
+      expect(joined.participant.isConnected).toBe(true);
+    }
+
+    const missing = store.joinRoom("VIBE-0000", "Nobody");
+    expect("error" in missing).toBe(true);
+  });
+
+  it("enforces embeddable, livestream, duplicate, max duration, queue lock, and per-user limits", async () => {
+    const { room, host, hostToken } = store.createRoom("Rules Test", "Host");
+    store.joinRoom(room.code, "Host", hostToken);
+    const guestJoin = store.joinRoom(room.code, "Alice");
+    if ("error" in guestJoin) throw new Error(guestJoin.error);
+    const guest = guestJoin.participant;
+
+    // Non-embeddable rejected
+    expect("error" in (await store.addSong(room.code, guest.id, "NOEMBED1234"))).toBe(true);
+    // Livestream rejected
+    expect("error" in (await store.addSong(room.code, guest.id, "LIVESTREAM1"))).toBe(true);
+    // Exceeds max duration rejected for guest
+    expect("error" in (await store.addSong(room.code, guest.id, "LONGVIDEO11"))).toBe(true);
+
+    // First valid track starts playing immediately
+    const first = await store.addSong(room.code, guest.id, "AAAAAAAAAAA");
+    expect("error" in first).toBe(false);
+    if (!("error" in first)) {
+      expect(first.startedPlaying).toBe(true);
+      expect(first.item.skipSegments).toEqual([{ start: 0, end: 15, category: "intro" }]);
+    }
+
+    // Duplicate of Now Playing rejected
+    expect("error" in (await store.addSong(room.code, guest.id, "AAAAAAAAAAA"))).toBe(true);
+
+    // Lock queue: guest blocked, host allowed
+    store.updateSettings(room.code, host.id, { settings: { queueLocked: true } });
+    expect("error" in (await store.addSong(room.code, guest.id, "BBBBBBBBBBB"))).toBe(true);
+    expect("error" in (await store.addSong(room.code, host.id, "BBBBBBBBBBB"))).toBe(false);
+
+    // Unlock and test per-user limit (set to 1)
+    store.updateSettings(room.code, host.id, {
+      settings: { queueLocked: false, maxSongsPerUser: 1 },
+    });
+    expect("error" in (await store.addSong(room.code, guest.id, "CCCCCCCCCCC"))).toBe(false);
+    expect("error" in (await store.addSong(room.code, guest.id, "DDDDDDDDDDD"))).toBe(true);
+  });
+
+  it("handles Classic voting, DJ karma, and auto-advance to highest-voted #2", async () => {
+    const { room, host, hostToken } = store.createRoom("Vote Test", "Host");
+    store.joinRoom(room.code, "Host", hostToken);
+    const g1 = store.joinRoom(room.code, "Alice");
+    const g2 = store.joinRoom(room.code, "Bob");
+    if ("error" in g1 || "error" in g2) throw new Error("Join failed");
+
+    await store.addSong(room.code, host.id, "TRACK000001"); // Now Playing
+    const t2 = await store.addSong(room.code, g1.participant.id, "TRACK000002");
+    const t3 = await store.addSong(room.code, g2.participant.id, "TRACK000003");
+    if ("error" in t2 || "error" in t3) throw new Error("Add failed");
+
+    // Host upvotes t3 -> moves t3 into #2 ahead of t2 and awards Bob +2 karma
+    const v1 = store.voteSong(room.code, host.id, t3.item.id, 1);
+    expect("error" in v1).toBe(false);
+    if (!("error" in v1)) {
+      expect(v1.state.queue[0].id).toBe(t3.item.id);
+      expect(v1.state.participants.get(g2.participant.id)?.karmaScore).toBe(2);
+    }
+
+    // Non-admin cannot control playback
+    expect("error" in store.controlPlayback(room.code, g1.participant.id, "skip")).toBe(true);
+
+    // Current track finishes -> promotes t3 to Now Playing and gives Host +5 completion karma
+    const ended = store.controlPlayback(room.code, host.id, "ended");
+    expect("error" in ended).toBe(false);
+    if (!("error" in ended)) {
+      expect(ended.state.playback.nowPlaying?.id).toBe(t3.item.id);
+      expect(ended.state.participants.get(host.id)?.karmaScore).toBe(5);
+    }
+  });
+
+  it("handles Vibe Token economy, rejects NaN/over-spend, and refills capped at 10", async () => {
+    const { room, host, hostToken } = store.createRoom("Token Test", "Host");
+    store.joinRoom(room.code, "Host", hostToken);
+    const g1 = store.joinRoom(room.code, "Alice");
+    if ("error" in g1) throw new Error("Join failed");
+
+    store.updateSettings(room.code, host.id, { votingMode: "TOKENS" });
+    await store.addSong(room.code, host.id, "TRACK000001");
+    const t2 = await store.addSong(room.code, host.id, "TRACK000002");
+    if ("error" in t2) throw new Error("Add failed");
+
+    // NaN, 0, negative, and overspend are all rejected cleanly
+    expect("error" in store.voteSong(room.code, g1.participant.id, t2.item.id, Number.NaN)).toBe(true);
+    expect("error" in store.voteSong(room.code, g1.participant.id, t2.item.id, 0)).toBe(true);
+    expect("error" in store.voteSong(room.code, g1.participant.id, t2.item.id, -1)).toBe(true);
+    expect("error" in store.voteSong(room.code, g1.participant.id, t2.item.id, 6)).toBe(true);
+
+    // Super-Boost +3 works and leaves 2 tokens
+    const boost = store.voteSong(room.code, g1.participant.id, t2.item.id, 3);
+    expect("error" in boost).toBe(false);
+    if (!("error" in boost)) {
+      expect(boost.state.participants.get(g1.participant.id)?.tokensRemaining).toBe(2);
+      expect(boost.state.queue[0].netVotes).toBe(3);
+    }
+
+    // Refill adds +1 up to cap of 10
+    for (let i = 0; i < 12; i++) {
+      store.refillTokensForActiveRooms();
+    }
+    const state = store.getRoom(room.code)!;
+    expect(state.participants.get(g1.participant.id)?.tokensRemaining).toBe(10);
+  });
+
+  it("handles Tug-of-War Skip votes, toggle-off, and Party Wrapped on room end", async () => {
+    const { room, host, hostToken } = store.createRoom("Party", "Host");
+    store.joinRoom(room.code, "Host", hostToken);
+    const g1 = store.joinRoom(room.code, "Alice");
+    const g2 = store.joinRoom(room.code, "Bob");
+    if ("error" in g1 || "error" in g2) throw new Error("Join failed");
+
+    // 3 connected users -> skipThresholdRatio 0.4 -> ceil(1.2) = 2 net skips required
+    await store.addSong(room.code, host.id, "TRACK000001");
+    await store.addSong(room.code, g1.participant.id, "TRACK000002");
+
+    // Alice votes skip (1/2)
+    const s1 = store.castSkipVote(room.code, g1.participant.id, "skip");
+    expect("error" in s1).toBe(false);
+    if (!("error" in s1)) expect(s1.skipped).toBe(false);
+
+    // Bob votes keep -> net skips = 0
+    store.castSkipVote(room.code, g2.participant.id, "keep");
+    // Host votes skip -> 2 skip vs 1 keep = 1 net skip (still < 2)
+    const s2 = store.castSkipVote(room.code, host.id, "skip");
+    if (!("error" in s2)) expect(s2.skipped).toBe(false);
+
+    // Bob toggles off his keep vote -> 2 skip vs 0 keep = 2 net skips -> auto-skips!
+    const s3 = store.castSkipVote(room.code, g2.participant.id, "keep");
+    expect("error" in s3).toBe(false);
+    if (!("error" in s3)) {
+      expect(s3.skipped).toBe(true);
+      expect(s3.state.playback.nowPlaying?.youtubeVideoId).toBe("TRACK000002");
+    }
+
+    // End room -> generates Party Wrapped and blocks future joins
+    const ended = store.endRoom(room.code, host.id);
+    expect("error" in ended).toBe(false);
+    if (!("error" in ended)) {
+      expect(ended.wrapped.totalSongsPlayed).toBe(2);
+      expect(ended.wrapped.playedTracks).toHaveLength(2);
+    }
+    expect("error" in store.joinRoom(room.code, "Latecomer")).toBe(true);
+  });
+
+  it("supports private room passcodes, mood presets, dedications, co-host/transfer, mystery mode, and Auto-DJ", async () => {
+    const { room, host, hostToken } = store.createRoom("Private Party", "Host", {
+      passcode: "1234",
+      moodPresetId: "road-trip",
+    });
+    expect(room.hasPasscode).toBe(true);
+
+    // Mood preset pre-seeded Now Playing + Up Next tracks
+    const initialState = store.getRoom(room.code)!;
+    expect(initialState.playback.nowPlaying).not.toBeNull();
+    expect(initialState.queue.length).toBeGreaterThanOrEqual(2);
+
+    // Host joins with token (no passcode needed)
+    expect("error" in store.joinRoom(room.code, "Host", hostToken)).toBe(false);
+
+    // Guest without passcode or with wrong passcode is rejected
+    const noPin = store.joinRoom(room.code, "Alice");
+    expect("error" in noPin && noPin.error).toBe("PASSCODE_REQUIRED");
+    const badPin = store.joinRoom(room.code, "Alice", undefined, "9999");
+    expect("error" in badPin && badPin.error).toBe("Invalid room passcode");
+
+    // Guest with correct passcode joins
+    const aliceJoin = store.joinRoom(room.code, "Alice", undefined, "1234");
+    expect("error" in aliceJoin).toBe(false);
+    if ("error" in aliceJoin) throw new Error(aliceJoin.error);
+    const alice = aliceJoin.participant;
+
+    // Pass the Mic: promote Alice to Co-Host so she can skip/control playback
+    expect("error" in store.setParticipantRole(room.code, host.id, alice.id, "promote_cohost")).toBe(false);
+    expect(store.getRoom(room.code)!.participants.get(alice.id)?.role).toBe("CO_HOST");
+    expect("error" in store.controlPlayback(room.code, alice.id, "pause")).toBe(false);
+
+    // Transfer Host to Alice -> Alice becomes ADMIN, old Host becomes CO_HOST
+    expect("error" in store.setParticipantRole(room.code, host.id, alice.id, "transfer_host")).toBe(false);
+    expect(store.getRoom(room.code)!.participants.get(alice.id)?.role).toBe("ADMIN");
+    expect(store.getRoom(room.code)!.participants.get(host.id)?.role).toBe("CO_HOST");
+
+    // Dedication + Mystery Mode ("Aux Roulette")
+    store.updateSettings(room.code, alice.id, { settings: { mysteryMode: true } });
+    const dedAdd = await store.addSong(room.code, host.id, "DEDICATED01", {
+      dedication: "For Sarah's birthday!",
+    });
+    expect("error" in dedAdd).toBe(false);
+    if (!("error" in dedAdd)) {
+      expect(dedAdd.item.dedication).toBe("For Sarah's birthday!");
+      // Client view masks submitter in Mystery Mode
+      const clientQueue = store.getClientQueue(dedAdd.state);
+      const masked = clientQueue.find((q) => q.id === dedAdd.item.id);
+      expect(masked?.addedByNickname).toBe("Mystery DJ");
+    }
+
+    // Auto-DJ Filler queues 2 tracks when queue empties
+    const autoState = store.getRoom(room.code)!;
+    autoState.queue = [];
+    store.updateSettings(room.code, alice.id, { settings: { autoDjEnabled: true } });
+    const filled = await store.fillWithAutoDj(room.code);
+    expect(filled).not.toBeNull();
+    expect(filled!.added.length).toBe(2);
+    expect(filled!.added.every((t) => t.isAutoDj)).toBe(true);
+  });
+
+  it("cleans track titles and parses synced LRC lyrics", () => {
+    expect(cleanTrackQuery("Queen - Bohemian Rhapsody (Official Video Remastered)")).toBe(
+      "Queen - Bohemian Rhapsody"
+    );
+    const lines = parseLrc("[00:12.50] Is this the real life?\n[00:16.00] Is this just fantasy?");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toEqual({ timeSec: 12.5, text: "Is this the real life?" });
+    expect(lines[1]).toEqual({ timeSec: 16, text: "Is this just fantasy?" });
+  });
+});

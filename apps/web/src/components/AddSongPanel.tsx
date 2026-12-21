@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ListMusic, Loader2, Lock, Plus, Search, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ListMusic, Loader2, Lock, MessageSquareHeart, Plus, Search, X } from "lucide-react";
 import {
   extractYouTubePlaylistId,
   extractYouTubeVideoId,
@@ -21,6 +21,7 @@ interface AddSongPanelProps {
     title?: string;
     channelName?: string;
     durationSec?: number;
+    dedication?: string;
   }) => void;
   onImportPlaylist: (playlistUrlOrId: string) => void;
 }
@@ -33,13 +34,34 @@ export function AddSongPanel({
   onAddSong,
   onImportPlaylist,
 }: AddSongPanelProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [input, setInput] = useState("");
+  const [dedication, setDedication] = useState("");
+  const [showDedication, setShowDedication] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
   const [results, setResults] = useState<YouTubeSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchNotice, setSearchNotice] = useState<string | null>(null);
 
   const detectedVideoId = extractYouTubeVideoId(input);
   const detectedPlaylistId = isAdmin && !detectedVideoId ? extractYouTubePlaylistId(input) : null;
+
+  useEffect(() => {
+    const handlePointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDropdownOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
 
   useEffect(() => {
     const trimmed = input.trim();
@@ -88,14 +110,17 @@ export function AddSongPanel({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (disabled || !input.trim()) return;
+    const cleanDedication = dedication.trim() || undefined;
     if (detectedPlaylistId) {
       onImportPlaylist(input.trim());
       setInput("");
       setResults([]);
       setSearchNotice(null);
     } else if (detectedVideoId) {
-      onAddSong({ urlOrId: input.trim() });
+      onAddSong({ urlOrId: input.trim(), dedication: cleanDedication });
       setInput("");
+      setDedication("");
+      setShowDedication(false);
       setResults([]);
       setSearchNotice(null);
     } else if (results.length > 0) {
@@ -105,8 +130,11 @@ export function AddSongPanel({
         title: top.title,
         channelName: top.channelName,
         durationSec: top.durationSec,
+        dedication: cleanDedication,
       });
       setInput("");
+      setDedication("");
+      setShowDedication(false);
       setResults([]);
       setSearchNotice(null);
     }
@@ -119,8 +147,11 @@ export function AddSongPanel({
       title: item.title,
       channelName: item.channelName,
       durationSec: item.durationSec,
+      dedication: dedication.trim() || undefined,
     });
     setInput("");
+    setDedication("");
+    setShowDedication(false);
     setResults([]);
     setSearchNotice(null);
   }
@@ -135,7 +166,7 @@ export function AddSongPanel({
   }
 
   return (
-    <div className="mb-6">
+    <div ref={containerRef} className="relative mb-4">
       <form onSubmit={handleSubmit} className="flex gap-2">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
@@ -147,7 +178,11 @@ export function AddSongPanel({
                 : "Search YouTube or paste a YouTube URL / video ID..."
             }
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onFocus={() => setDropdownOpen(true)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setDropdownOpen(true);
+            }}
             disabled={disabled}
             className="w-full rounded-xl border border-zinc-700 bg-zinc-950 py-2.5 pl-10 pr-9 text-sm outline-none focus:border-violet-500 disabled:opacity-50"
           />
@@ -167,6 +202,19 @@ export function AddSongPanel({
           )}
         </div>
         <button
+          type="button"
+          onClick={() => setShowDedication((s) => !s)}
+          disabled={disabled}
+          className={`flex items-center gap-1 rounded-xl px-3 py-2.5 text-xs font-medium ring-1 transition ${
+            showDedication || dedication.trim()
+              ? "bg-pink-500/20 text-pink-300 ring-pink-500/40"
+              : "bg-zinc-900 text-zinc-400 ring-zinc-700 hover:text-white"
+          }`}
+          title="Add a song dedication / shoutout"
+        >
+          <MessageSquareHeart className="h-4 w-4" />
+        </button>
+        <button
           type="submit"
           disabled={disabled || adding || (!detectedVideoId && !detectedPlaylistId && results.length === 0)}
           className="flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
@@ -184,47 +232,67 @@ export function AddSongPanel({
         </button>
       </form>
 
-      {searching && (
-        <div className="mt-2 flex items-center gap-2 px-1 text-xs text-zinc-400">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          <span>Searching YouTube...</span>
+      {showDedication && (
+        <div className="mt-2">
+          <input
+            type="text"
+            maxLength={120}
+            placeholder={'Add a shoutout (e.g. "For Sarah\'s birthday 🎂")...'}
+            value={dedication}
+            onChange={(e) => setDedication(e.target.value)}
+            className="w-full rounded-xl border border-pink-500/30 bg-zinc-950 px-3.5 py-2 text-xs text-zinc-100 outline-none focus:border-pink-400"
+          />
         </div>
       )}
 
-      {searchNotice && !searching && (
-        <p className="mt-2 px-1 text-xs text-zinc-400">{searchNotice}</p>
-      )}
+      {dropdownOpen && (searching || searchNotice || results.length > 0) && (
+        <div className="absolute inset-x-0 top-full z-30 mt-2 overflow-hidden rounded-xl border border-zinc-700/90 bg-zinc-950/95 shadow-2xl backdrop-blur-md">
+          {searching && (
+            <div className="flex items-center gap-2 px-3.5 py-3 text-xs text-zinc-400">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>Searching YouTube...</span>
+            </div>
+          )}
 
-      {results.length > 0 && (
-        <ul className="mt-2 divide-y divide-zinc-800 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/90">
-          {results.map((item) => (
-            <li
-              key={item.videoId}
-              className="flex items-center gap-3 p-2.5 transition hover:bg-zinc-800/60"
-            >
-              <img
-                src={item.thumbnailUrl}
-                alt={item.title}
-                className="h-11 w-20 shrink-0 rounded-lg object-cover"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-zinc-100">{item.title}</p>
-                <p className="truncate text-xs text-zinc-400">
-                  {item.channelName}
-                  {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleSelectResult(item)}
-                disabled={adding}
-                className="flex shrink-0 items-center gap-1 rounded-lg bg-violet-600/20 px-3 py-1.5 text-xs font-semibold text-violet-300 ring-1 ring-violet-500/30 transition hover:bg-violet-600 hover:text-white disabled:opacity-50"
-              >
-                <Plus className="h-3.5 w-3.5" /> Queue
-              </button>
-            </li>
-          ))}
-        </ul>
+          {searchNotice && !searching && (
+            <p className="px-3.5 py-3 text-xs text-zinc-400">{searchNotice}</p>
+          )}
+
+          {results.length > 0 && (
+            <ul className="max-h-80 divide-y divide-zinc-800/90 overflow-y-auto">
+              {results.map((item) => (
+                <li
+                  key={item.videoId}
+                  className="flex items-center gap-3 p-2.5 transition hover:bg-zinc-800/70"
+                >
+                  <img
+                    src={item.thumbnailUrl}
+                    alt={item.title}
+                    className="h-11 w-20 shrink-0 rounded-lg object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-zinc-100">{item.title}</p>
+                    <p className="truncate text-xs text-zinc-400">
+                      {item.channelName}
+                      {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectResult(item);
+                      setDropdownOpen(false);
+                    }}
+                    disabled={adding}
+                    className="flex shrink-0 items-center gap-1 rounded-lg bg-violet-600/20 px-3 py-1.5 text-xs font-semibold text-violet-300 ring-1 ring-violet-500/30 transition hover:bg-violet-600 hover:text-white disabled:opacity-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Queue
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   );

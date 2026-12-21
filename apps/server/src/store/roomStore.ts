@@ -3,7 +3,9 @@ import {
   extractYouTubePlaylistId,
   extractYouTubeVideoId,
   formatDuration,
+  getMoodPresetById,
   getYouTubeThumbnail,
+  MOOD_PRESETS,
   sortQueue,
   type Participant,
   type PlaybackMode,
@@ -12,25 +14,42 @@ import {
   type Room,
   type RoomSettings,
   type RoomSnapshot,
+  type RoomStatus,
   type SkipVoteState,
   type VotingMode,
   type WrappedSummary,
 } from "@vibequeue/shared";
-import { fetchYouTubePlaylistVideos, fetchYouTubeVideoDetails } from "../services/youtube.js";
+import {
+  fetchYouTubePlaylistVideos,
+  fetchYouTubeVideoDetails,
+  searchYouTube,
+} from "../services/youtube.js";
 import { fetchSkipSegments } from "../services/sponsorblock.js";
+import type { PostgresPersistence } from "../db/postgres.js";
 
 const HOST_RECONNECT_GRACE_MS = 5 * 60 * 1000; // 5 minutes
 
+function hashToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function isModerator(participant: Participant | undefined): boolean {
+  return participant?.role === "ADMIN" || participant?.role === "CO_HOST";
+}
+
 interface InternalRoomState {
   room: Room;
+  passcodeHash?: string;
   participants: Map<string, Participant>;
   guestTokenToParticipantId: Map<string, string>;
+  participantIdToTokenHash: Map<string, string>;
   queue: QueueItem[];
   history: QueueItem[];
   playback: PlaybackState;
   skipVotes: Map<string, "skip" | "keep">;
   hostGraceEndsAtMs?: number;
   hostDisconnectTimer?: NodeJS.Timeout;
+  autoDjInFlight?: boolean;
 }
 
 const DEFAULT_SETTINGS: RoomSettings = {
@@ -39,6 +58,8 @@ const DEFAULT_SETTINGS: RoomSettings = {
   skipThresholdRatio: 0.4,
   queueLocked: false,
   sponsorBlockEnabled: true,
+  autoDjEnabled: false,
+  mysteryMode: false,
 };
 
 function generateRoomCode(): string {
@@ -52,8 +73,57 @@ function generateRoomCode(): string {
 
 export class RoomStore {
   private rooms = new Map<string, InternalRoomState>();
+  private db?: PostgresPersistence;
 
-  createRoom(roomName: string, hostNickname: string): { room: Room; host: Participant; hostToken: string } {
+  constructor(db?: PostgresPersistence) {
+    this.db = db;
+  }
+
+  async hydrateFromDatabase(): Promise<number> {
+    if (!this.db?.enabled) return 0;
+    const hydrated = await this.db.loadActiveRooms();
+    for (const entry of hydrated) {
+      const participants = new Map<string, Participant>();
+      const guestTokenToParticipantId = new Map<string, string>();
+      const participantIdToTokenHash = new Map<string, string>();
+
+      for (const { participant, guestTokenHash } of entry.participants) {
+        participants.set(participant.id, participant);
+        guestTokenToParticipantId.set(guestTokenHash, participant.id);
+        participantIdToTokenHash.set(participant.id, guestTokenHash);
+      }
+
+      const playingItem = entry.items.find((i) => i.status === "PLAYING") ?? null;
+      const queuedItems = sortQueue(entry.items.filter((i) => i.status === "QUEUED"));
+      const historyItems = entry.items.filter(
+        (i) => i.status === "PLAYED" || i.status === "SKIPPED" || i.status === "REMOVED"
+      );
+
+      this.rooms.set(entry.room.code, {
+        room: entry.room,
+        passcodeHash: entry.passcodeHash,
+        participants,
+        guestTokenToParticipantId,
+        participantIdToTokenHash,
+        queue: queuedItems,
+        history: historyItems,
+        playback: {
+          nowPlaying: playingItem,
+          isPlaying: false,
+          startedAtServerMs: Date.now(),
+          offsetSec: 0,
+        },
+        skipVotes: new Map(),
+      });
+    }
+    return hydrated.length;
+  }
+
+  createRoom(
+    roomName: string,
+    hostNickname: string,
+    options?: { passcode?: string; moodPresetId?: string }
+  ): { room: Room; host: Participant; hostToken: string } {
     let code = generateRoomCode();
     while (this.rooms.has(code)) {
       code = generateRoomCode();
@@ -62,16 +132,20 @@ export class RoomStore {
     const roomId = crypto.randomUUID();
     const hostId = crypto.randomUUID();
     const hostToken = crypto.randomBytes(16).toString("hex");
+    const hostTokenHash = hashToken(hostToken);
+    const cleanPasscode = options?.passcode?.trim();
+    const passcodeHash = cleanPasscode ? hashToken(cleanPasscode) : undefined;
     const now = new Date().toISOString();
 
     const room: Room = {
       id: roomId,
       code,
-      name: roomName.trim() || "Untitled Party",
+      name: roomName.trim().slice(0, 80) || "Untitled Party",
       hostParticipantId: hostId,
       playbackMode: "HOST_ONLY",
       votingMode: "CLASSIC",
       settings: { ...DEFAULT_SETTINGS },
+      hasPasscode: Boolean(passcodeHash),
       status: "ACTIVE",
       createdAt: now,
     };
@@ -79,7 +153,7 @@ export class RoomStore {
     const host: Participant = {
       id: hostId,
       roomId,
-      nickname: hostNickname.trim() || "Host",
+      nickname: hostNickname.trim().slice(0, 32) || "Host",
       role: "ADMIN",
       tokensRemaining: 5,
       karmaScore: 0,
@@ -89,8 +163,10 @@ export class RoomStore {
 
     const state: InternalRoomState = {
       room,
+      passcodeHash,
       participants: new Map([[hostId, host]]),
-      guestTokenToParticipantId: new Map([[hostToken, hostId]]),
+      guestTokenToParticipantId: new Map([[hostTokenHash, hostId]]),
+      participantIdToTokenHash: new Map([[hostId, hostTokenHash]]),
       queue: [],
       history: [],
       playback: {
@@ -102,7 +178,46 @@ export class RoomStore {
       skipVotes: new Map(),
     };
 
+    const preset = getMoodPresetById(options?.moodPresetId);
+    if (preset) {
+      const baseTime = Date.now();
+      preset.tracks.forEach((track, idx) => {
+        const item: QueueItem = {
+          id: crypto.randomUUID(),
+          roomId,
+          youtubeVideoId: track.youtubeVideoId,
+          title: track.title,
+          channelName: track.channelName,
+          thumbnailUrl: getYouTubeThumbnail(track.youtubeVideoId),
+          durationSec: track.durationSec,
+          skipSegments: [],
+          addedByParticipantId: hostId,
+          addedByNickname: `${preset.emoji} ${preset.name}`,
+          status: "QUEUED",
+          netVotes: 0,
+          votesByParticipant: {},
+          addedAt: new Date(baseTime + idx).toISOString(),
+        };
+        if (!state.playback.nowPlaying) {
+          item.status = "PLAYING";
+          item.playedAt = now;
+          state.playback = {
+            nowPlaying: item,
+            isPlaying: true,
+            startedAtServerMs: baseTime,
+            offsetSec: 0,
+          };
+        } else {
+          state.queue.push(item);
+        }
+      });
+    }
+
     this.rooms.set(code, state);
+    this.db?.saveRoom(room, passcodeHash);
+    this.db?.saveParticipant(host, hostTokenHash);
+    if (state.playback.nowPlaying) this.db?.saveQueueItem(state.playback.nowPlaying);
+    for (const q of state.queue) this.db?.saveQueueItem(q);
     return { room, host, hostToken };
   }
 
@@ -113,35 +228,51 @@ export class RoomStore {
   joinRoom(
     code: string,
     nickname: string,
-    existingToken?: string
+    existingToken?: string,
+    passcode?: string
   ): { state: InternalRoomState; participant: Participant; guestToken: string } | { error: string } {
     const state = this.getRoom(code);
     if (!state) return { error: "Room not found" };
     if (state.room.status === "ENDED") return { error: "This room has already ended" };
 
+    const cleanNick = nickname.trim().slice(0, 32);
+
     if (existingToken) {
-      const existingId = state.guestTokenToParticipantId.get(existingToken);
+      const existingHash = hashToken(existingToken);
+      const existingId = state.guestTokenToParticipantId.get(existingHash);
       if (existingId) {
         const existing = state.participants.get(existingId);
         if (existing) {
           existing.isConnected = true;
-          if (nickname.trim()) existing.nickname = nickname.trim();
+          if (cleanNick) existing.nickname = cleanNick;
           if (existing.role === "ADMIN" && state.hostDisconnectTimer) {
             clearTimeout(state.hostDisconnectTimer);
             state.hostDisconnectTimer = undefined;
             state.hostGraceEndsAtMs = undefined;
           }
+          this.db?.saveParticipant(existing, existingHash);
           return { state, participant: existing, guestToken: existingToken };
         }
       }
     }
 
+    if (state.passcodeHash) {
+      const provided = passcode?.trim();
+      if (!provided) {
+        return { error: "PASSCODE_REQUIRED" };
+      }
+      if (hashToken(provided) !== state.passcodeHash) {
+        return { error: "Invalid room passcode" };
+      }
+    }
+
     const id = crypto.randomUUID();
     const guestToken = crypto.randomBytes(16).toString("hex");
+    const guestTokenHash = hashToken(guestToken);
     const participant: Participant = {
       id,
       roomId: state.room.id,
-      nickname: nickname.trim() || `Guest-${id.slice(0, 4)}`,
+      nickname: cleanNick || `Guest-${id.slice(0, 4)}`,
       role: "GUEST",
       tokensRemaining: 5,
       karmaScore: 0,
@@ -150,7 +281,9 @@ export class RoomStore {
     };
 
     state.participants.set(id, participant);
-    state.guestTokenToParticipantId.set(guestToken, id);
+    state.guestTokenToParticipantId.set(guestTokenHash, id);
+    state.participantIdToTokenHash.set(id, guestTokenHash);
+    this.db?.saveParticipant(participant, guestTokenHash);
     return { state, participant, guestToken };
   }
 
@@ -197,7 +330,7 @@ export class RoomStore {
     code: string,
     participantId: string,
     urlOrId: string,
-    overrides?: { title?: string; channelName?: string; durationSec?: number }
+    overrides?: { title?: string; channelName?: string; durationSec?: number; dedication?: string }
   ): Promise<{ item: QueueItem; startedPlaying: boolean; state: InternalRoomState } | { error: string }> {
     const state = this.getRoom(code);
     if (!state) return { error: "Room not found" };
@@ -205,7 +338,7 @@ export class RoomStore {
     const participant = state.participants.get(participantId);
     if (!participant) return { error: "Participant not in room" };
 
-    if (state.room.settings.queueLocked && participant.role !== "ADMIN") {
+    if (state.room.settings.queueLocked && !isModerator(participant)) {
       return { error: "Queue is currently locked by the host" };
     }
 
@@ -218,12 +351,12 @@ export class RoomStore {
     if (isDuplicate) return { error: "That song is already in the queue" };
 
     const userQueuedCount = state.queue.filter((q) => q.addedByParticipantId === participantId).length;
-    if (participant.role !== "ADMIN" && userQueuedCount >= state.room.settings.maxSongsPerUser) {
+    if (!isModerator(participant) && userQueuedCount >= state.room.settings.maxSongsPerUser) {
       return { error: `You can only have ${state.room.settings.maxSongsPerUser} songs in the queue at once` };
     }
 
     const [meta, skipSegments] = await Promise.all([
-      !overrides?.title ? fetchYouTubeVideoDetails(videoId) : Promise.resolve(null),
+      fetchYouTubeVideoDetails(videoId),
       fetchSkipSegments(videoId),
     ]);
     if (meta && !meta.embeddable) {
@@ -233,10 +366,10 @@ export class RoomStore {
       return { error: "Livestreams cannot be added to the queue" };
     }
 
-    const durationSec = overrides?.durationSec ?? meta?.durationSec ?? 0;
+    const durationSec = meta?.durationSec || overrides?.durationSec || 0;
     if (
       durationSec > 0 &&
-      participant.role !== "ADMIN" &&
+      !isModerator(participant) &&
       durationSec > state.room.settings.maxSongDurationSec
     ) {
       return {
@@ -244,17 +377,20 @@ export class RoomStore {
       };
     }
 
+    const cleanDedication = overrides?.dedication?.trim().slice(0, 120) || undefined;
+
     const item: QueueItem = {
       id: crypto.randomUUID(),
       roomId: state.room.id,
       youtubeVideoId: videoId,
-      title: overrides?.title ?? meta?.title ?? `YouTube Track (${videoId})`,
-      channelName: overrides?.channelName ?? meta?.channelName ?? "YouTube",
+      title: meta?.title ?? overrides?.title ?? `YouTube Track (${videoId})`,
+      channelName: meta?.channelName ?? overrides?.channelName ?? "YouTube",
       thumbnailUrl: meta?.thumbnailUrl ?? getYouTubeThumbnail(videoId),
       durationSec,
       skipSegments,
       addedByParticipantId: participant.id,
       addedByNickname: participant.nickname,
+      dedication: cleanDedication,
       status: "QUEUED",
       netVotes: 0,
       votesByParticipant: {},
@@ -277,6 +413,7 @@ export class RoomStore {
       state.queue = sortQueue([...state.queue, item]);
     }
 
+    this.db?.saveQueueItem(item);
     return { item, startedPlaying, state };
   }
 
@@ -291,8 +428,8 @@ export class RoomStore {
     if (!state) return { error: "Room not found" };
 
     const participant = state.participants.get(participantId);
-    if (!participant || participant.role !== "ADMIN") {
-      return { error: "Only the host can import a playlist" };
+    if (!participant || !isModerator(participant)) {
+      return { error: "Only the host or co-host can import a playlist" };
     }
 
     const trimmed = playlistUrlOrId.trim();
@@ -357,6 +494,7 @@ export class RoomStore {
       } else {
         state.queue.push(item);
       }
+      this.db?.saveQueueItem(item);
     });
 
     state.queue = sortQueue(state.queue);
@@ -381,10 +519,14 @@ export class RoomStore {
     const submitter = state.participants.get(item.addedByParticipantId);
     let participantsChanged = false;
 
+    if (!Number.isFinite(delta)) {
+      return { error: "Invalid vote value" };
+    }
+
     if (state.room.votingMode === "TOKENS") {
       const spend = Math.floor(delta);
-      if (spend <= 0) {
-        return { error: "In Token mode, spend 1 or more Vibe Tokens to boost a track" };
+      if (spend <= 0 || spend > 10) {
+        return { error: "In Token mode, spend between 1 and 10 Vibe Tokens to boost a track" };
       }
       if (voter.tokensRemaining < spend) {
         return { error: `Not enough Vibe Tokens (you have ${voter.tokensRemaining})` };
@@ -416,6 +558,15 @@ export class RoomStore {
 
     item.netVotes = Object.values(item.votesByParticipant).reduce((sum, v) => sum + v, 0);
     state.queue = sortQueue(state.queue);
+    this.db?.saveQueueItem(item);
+    if (participantsChanged) {
+      const voterHash = state.participantIdToTokenHash.get(voter.id);
+      if (voterHash) this.db?.saveParticipant(voter, voterHash);
+      if (submitter) {
+        const subHash = state.participantIdToTokenHash.get(submitter.id);
+        if (subHash) this.db?.saveParticipant(submitter, subHash);
+      }
+    }
     return { state, participantsChanged };
   }
 
@@ -433,27 +584,48 @@ export class RoomStore {
     if (idx === -1) return { error: "Song not found in queue" };
 
     const target = state.queue[idx];
-    if (participant.role !== "ADMIN" && target.addedByParticipantId !== participantId) {
-      return { error: "Only the host or song submitter can remove this song" };
+    if (!isModerator(participant) && target.addedByParticipantId !== participantId) {
+      return { error: "Only the host, co-host, or song submitter can remove this song" };
     }
 
     state.queue.splice(idx, 1);
+    target.status = "REMOVED";
+    state.history.push(target);
+    this.db?.saveQueueItem(target);
     return { state };
   }
 
-  advanceToNext(code: string, reason: "PLAYED" | "SKIPPED"): { state: InternalRoomState } | { error: string } {
+  advanceToNext(code: string, reason: "PLAYED" | "SKIPPED"): {
+    state: InternalRoomState;
+    mysteryReveal?: { trackTitle: string; addedByNickname: string; bonusKarma: number };
+    needsAutoDj: boolean;
+  } | { error: string } {
     const state = this.getRoom(code);
     if (!state) return { error: "Room not found" };
 
+    let mysteryReveal: { trackTitle: string; addedByNickname: string; bonusKarma: number } | undefined;
+
     if (state.playback.nowPlaying) {
-      state.playback.nowPlaying.status = reason;
-      if (reason === "PLAYED") {
-        const submitter = state.participants.get(state.playback.nowPlaying.addedByParticipantId);
+      const finished = state.playback.nowPlaying;
+      finished.status = reason;
+      if (reason === "PLAYED" && !finished.isAutoDj) {
+        const bonusKarma = state.room.settings.mysteryMode ? 10 : 5;
+        const submitter = state.participants.get(finished.addedByParticipantId);
         if (submitter) {
-          submitter.karmaScore += 5;
+          submitter.karmaScore += bonusKarma;
+          const subHash = state.participantIdToTokenHash.get(submitter.id);
+          if (subHash) this.db?.saveParticipant(submitter, subHash);
+        }
+        if (state.room.settings.mysteryMode) {
+          mysteryReveal = {
+            trackTitle: finished.title,
+            addedByNickname: finished.addedByNickname,
+            bonusKarma,
+          };
         }
       }
-      state.history.push(state.playback.nowPlaying);
+      this.db?.saveQueueItem(finished);
+      state.history.push(finished);
     }
 
     state.skipVotes.clear();
@@ -462,6 +634,7 @@ export class RoomStore {
     if (next) {
       next.status = "PLAYING";
       next.playedAt = new Date().toISOString();
+      this.db?.saveQueueItem(next);
       state.playback = {
         nowPlaying: next,
         isPlaying: true,
@@ -477,7 +650,115 @@ export class RoomStore {
       };
     }
 
-    return { state };
+    const needsAutoDj =
+      state.room.status === "ACTIVE" &&
+      state.room.settings.autoDjEnabled &&
+      state.queue.length === 0 &&
+      !state.autoDjInFlight;
+
+    return { state, mysteryReveal, needsAutoDj };
+  }
+
+  async fillWithAutoDj(code: string): Promise<{ added: QueueItem[]; startedPlaying: boolean; state: InternalRoomState } | null> {
+    const state = this.getRoom(code);
+    if (!state || state.room.status !== "ACTIVE" || !state.room.settings.autoDjEnabled) return null;
+    if (state.queue.length > 0 || state.autoDjInFlight) return null;
+
+    state.autoDjInFlight = true;
+    try {
+      const seenIds = new Set<string>([
+        ...state.history.map((i) => i.youtubeVideoId),
+        ...state.queue.map((i) => i.youtubeVideoId),
+        ...(state.playback.nowPlaying ? [state.playback.nowPlaying.youtubeVideoId] : []),
+      ]);
+
+      const seedCandidates = [
+        ...state.history.filter((t) => !t.isAutoDj),
+        ...(state.playback.nowPlaying ? [state.playback.nowPlaying] : []),
+      ].sort((a, b) => b.netVotes - a.netVotes);
+
+      const seed = seedCandidates[0];
+      const picks: Array<{ videoId: string; title: string; channelName: string; thumbnailUrl: string; durationSec: number }> = [];
+
+      if (seed) {
+        const searchQuery = `${seed.channelName} songs`;
+        const searchRes = await searchYouTube(searchQuery);
+        for (const r of searchRes.results) {
+          if (picks.length >= 2) break;
+          if (seenIds.has(r.videoId)) continue;
+          seenIds.add(r.videoId);
+          picks.push(r);
+        }
+      }
+
+      // Fallback to curated Mood Presets if API key is missing or search returned < 2 tracks
+      if (picks.length < 2) {
+        const pool = MOOD_PRESETS.flatMap((p) => p.tracks);
+        for (const track of pool) {
+          if (picks.length >= 2) break;
+          if (seenIds.has(track.youtubeVideoId)) continue;
+          seenIds.add(track.youtubeVideoId);
+          picks.push({
+            videoId: track.youtubeVideoId,
+            title: track.title,
+            channelName: track.channelName,
+            thumbnailUrl: getYouTubeThumbnail(track.youtubeVideoId),
+            durationSec: track.durationSec,
+          });
+        }
+      }
+
+      if (picks.length === 0) return null;
+
+      const added: QueueItem[] = [];
+      let startedPlaying = false;
+      const baseTime = Date.now();
+
+      for (let i = 0; i < picks.length; i++) {
+        const p = picks[i];
+        const skipSegments = await fetchSkipSegments(p.videoId);
+        const item: QueueItem = {
+          id: crypto.randomUUID(),
+          roomId: state.room.id,
+          youtubeVideoId: p.videoId,
+          title: p.title,
+          channelName: p.channelName,
+          thumbnailUrl: p.thumbnailUrl,
+          durationSec: p.durationSec,
+          skipSegments,
+          addedByParticipantId: state.room.hostParticipantId,
+          addedByNickname: "Auto-DJ",
+          isAutoDj: true,
+          status: "QUEUED",
+          netVotes: 0,
+          votesByParticipant: {},
+          addedAt: new Date(baseTime + i).toISOString(),
+        };
+
+        if (!state.playback.nowPlaying) {
+          item.status = "PLAYING";
+          item.playedAt = new Date().toISOString();
+          state.playback = {
+            nowPlaying: item,
+            isPlaying: true,
+            startedAtServerMs: Date.now(),
+            offsetSec: 0,
+          };
+          state.skipVotes.clear();
+          startedPlaying = true;
+        } else {
+          state.queue.push(item);
+        }
+
+        this.db?.saveQueueItem(item);
+        added.push(item);
+      }
+
+      state.queue = sortQueue(state.queue);
+      return { added, startedPlaying, state };
+    } finally {
+      state.autoDjInFlight = false;
+    }
   }
 
   controlPlayback(
@@ -485,12 +766,16 @@ export class RoomStore {
     participantId: string,
     action: "play" | "pause" | "skip" | "seek" | "ended",
     offsetSec?: number
-  ): { state: InternalRoomState } | { error: string } {
+  ): {
+    state: InternalRoomState;
+    mysteryReveal?: { trackTitle: string; addedByNickname: string; bonusKarma: number };
+    needsAutoDj?: boolean;
+  } | { error: string } {
     const state = this.getRoom(code);
     if (!state) return { error: "Room not found" };
     const participant = state.participants.get(participantId);
-    if (!participant || participant.role !== "ADMIN") {
-      return { error: "Only the host can control playback" };
+    if (!participant || !isModerator(participant)) {
+      return { error: "Only the host or co-host can control playback" };
     }
 
     if (action === "skip") return this.advanceToNext(code, "SKIPPED");
@@ -503,13 +788,19 @@ export class RoomStore {
 
     if (action === "pause") {
       state.playback.isPlaying = false;
-      state.playback.offsetSec = offsetSec ?? currentPos;
+      state.playback.offsetSec =
+        typeof offsetSec === "number" && Number.isFinite(offsetSec)
+          ? Math.max(0, offsetSec)
+          : currentPos;
       state.playback.startedAtServerMs = nowMs;
     } else if (action === "play") {
       state.playback.isPlaying = true;
-      state.playback.offsetSec = offsetSec ?? currentPos;
+      state.playback.offsetSec =
+        typeof offsetSec === "number" && Number.isFinite(offsetSec)
+          ? Math.max(0, offsetSec)
+          : currentPos;
       state.playback.startedAtServerMs = nowMs;
-    } else if (action === "seek" && typeof offsetSec === "number") {
+    } else if (action === "seek" && typeof offsetSec === "number" && Number.isFinite(offsetSec)) {
       state.playback.offsetSec = Math.max(0, offsetSec);
       state.playback.startedAtServerMs = nowMs;
     }
@@ -521,20 +812,75 @@ export class RoomStore {
     code: string,
     participantId: string,
     choice: "skip" | "keep"
-  ): { state: InternalRoomState; skipped: boolean } | { error: string } {
+  ): {
+    state: InternalRoomState;
+    skipped: boolean;
+    activeChoice: "skip" | "keep" | null;
+    needsAutoDj?: boolean;
+  } | { error: string } {
     const state = this.getRoom(code);
     if (!state) return { error: "Room not found" };
     if (!state.playback.nowPlaying) return { error: "Nothing is currently playing" };
+    if (!state.participants.has(participantId)) return { error: "Participant not in room" };
 
-    state.skipVotes.set(participantId, choice);
+    const prev = state.skipVotes.get(participantId);
+    let activeChoice: "skip" | "keep" | null = choice;
+    if (prev === choice) {
+      state.skipVotes.delete(participantId);
+      activeChoice = null;
+    } else {
+      state.skipVotes.set(participantId, choice);
+    }
+
     const skipState = this.getSkipState(state);
 
     if (skipState.skipCount - skipState.keepCount >= skipState.requiredNetSkips) {
-      this.advanceToNext(code, "SKIPPED");
-      return { state, skipped: true };
+      const adv = this.advanceToNext(code, "SKIPPED");
+      const needsAutoDj = "error" in adv ? false : adv.needsAutoDj;
+      return { state, skipped: true, activeChoice: null, needsAutoDj };
     }
 
-    return { state, skipped: false };
+    return { state, skipped: false, activeChoice };
+  }
+
+  setParticipantRole(
+    code: string,
+    actorId: string,
+    targetId: string,
+    action: "promote_cohost" | "demote_guest" | "transfer_host"
+  ): { state: InternalRoomState } | { error: string } {
+    const state = this.getRoom(code);
+    if (!state) return { error: "Room not found" };
+
+    const actor = state.participants.get(actorId);
+    if (!actor || actor.role !== "ADMIN") {
+      return { error: "Only the room host can manage roles" };
+    }
+
+    const target = state.participants.get(targetId);
+    if (!target) return { error: "Participant not found" };
+    if (target.id === actor.id) return { error: "Cannot change your own role" };
+
+    if (action === "promote_cohost") {
+      target.role = "CO_HOST";
+      const targetHash = state.participantIdToTokenHash.get(target.id);
+      if (targetHash) this.db?.saveParticipant(target, targetHash);
+    } else if (action === "demote_guest") {
+      target.role = "GUEST";
+      const targetHash = state.participantIdToTokenHash.get(target.id);
+      if (targetHash) this.db?.saveParticipant(target, targetHash);
+    } else if (action === "transfer_host") {
+      actor.role = "CO_HOST";
+      target.role = "ADMIN";
+      state.room.hostParticipantId = target.id;
+      const actorHash = state.participantIdToTokenHash.get(actor.id);
+      const targetHash = state.participantIdToTokenHash.get(target.id);
+      if (actorHash) this.db?.saveParticipant(actor, actorHash);
+      if (targetHash) this.db?.saveParticipant(target, targetHash);
+      this.db?.saveRoom(state.room, state.passcodeHash);
+    }
+
+    return { state };
   }
 
   updateSettings(
@@ -545,8 +891,8 @@ export class RoomStore {
     const state = this.getRoom(code);
     if (!state) return { error: "Room not found" };
     const participant = state.participants.get(participantId);
-    if (!participant || participant.role !== "ADMIN") {
-      return { error: "Only the host can update settings" };
+    if (!participant || !isModerator(participant)) {
+      return { error: "Only the host or co-host can update settings" };
     }
 
     if (updates.playbackMode) state.room.playbackMode = updates.playbackMode;
@@ -554,6 +900,7 @@ export class RoomStore {
     if (updates.settings) {
       state.room.settings = { ...state.room.settings, ...updates.settings };
     }
+    this.db?.saveRoom(state.room, state.passcodeHash);
     return { state };
   }
 
@@ -565,6 +912,8 @@ export class RoomStore {
       for (const p of state.participants.values()) {
         if (p.isConnected && p.tokensRemaining < 10) {
           p.tokensRemaining = Math.min(10, p.tokensRemaining + 1);
+          const tokenHash = state.participantIdToTokenHash.get(p.id);
+          if (tokenHash) this.db?.saveParticipant(p, tokenHash);
           changed = true;
         }
       }
@@ -585,6 +934,7 @@ export class RoomStore {
 
     if (state.playback.nowPlaying) {
       state.playback.nowPlaying.status = "PLAYED";
+      this.db?.saveQueueItem(state.playback.nowPlaying);
       state.history.push(state.playback.nowPlaying);
       state.playback.nowPlaying = null;
       state.playback.isPlaying = false;
@@ -592,14 +942,69 @@ export class RoomStore {
 
     state.room.status = "ENDED";
     state.room.endedAt = new Date().toISOString();
+    this.db?.saveRoom(state.room, state.passcodeHash);
 
-    const played = state.history;
+    const played = state.history.filter((t) => t.status === "PLAYED" || t.status === "SKIPPED");
+    const wrapped = this.buildWrapped(state.room, [...state.participants.values()], played);
+
+    return { wrapped, state };
+  }
+
+  async getWrappedSummary(code: string): Promise<{
+    wrapped: WrappedSummary;
+    status: RoomStatus;
+    createdAt: string;
+    endedAt?: string;
+    queuedCount: number;
+  } | null> {
+    const upper = code.toUpperCase();
+    const inMemory = this.rooms.get(upper);
+    if (inMemory) {
+      const played = [
+        ...inMemory.history.filter((t) => t.status === "PLAYED" || t.status === "SKIPPED"),
+        ...(inMemory.playback.nowPlaying ? [inMemory.playback.nowPlaying] : []),
+      ];
+      return {
+        wrapped: this.buildWrapped(inMemory.room, [...inMemory.participants.values()], played),
+        status: inMemory.room.status,
+        createdAt: inMemory.room.createdAt,
+        endedAt: inMemory.room.endedAt,
+        queuedCount: inMemory.queue.length,
+      };
+    }
+
+    const fromDb = await this.db?.loadRoomByCode(upper);
+    if (!fromDb) return null;
+
+    const played = fromDb.items.filter(
+      (i) => i.status === "PLAYED" || i.status === "SKIPPED" || i.status === "PLAYING"
+    );
+    const queuedCount = fromDb.items.filter((i) => i.status === "QUEUED").length;
+
+    return {
+      wrapped: this.buildWrapped(
+        fromDb.room,
+        fromDb.participants.map((p) => p.participant),
+        played
+      ),
+      status: fromDb.room.status,
+      createdAt: fromDb.room.createdAt,
+      endedAt: fromDb.room.endedAt,
+      queuedCount,
+    };
+  }
+
+  private buildWrapped(
+    room: Room,
+    participants: Participant[],
+    played: QueueItem[]
+  ): WrappedSummary {
     const crowdFavorite = [...played].sort((a, b) => b.netVotes - a.netVotes)[0] ?? null;
-    const topDj = [...state.participants.values()].sort((a, b) => b.karmaScore - a.karmaScore)[0] ?? null;
+    const topDj = [...participants].sort((a, b) => b.karmaScore - a.karmaScore)[0] ?? null;
 
-    const wrapped: WrappedSummary = {
-      roomCode: state.room.code,
-      roomName: state.room.name,
+    return {
+      roomCode: room.code,
+      roomName: room.name,
       totalSongsPlayed: played.length,
       totalDurationSec: played.reduce((sum, t) => sum + t.durationSec, 0),
       topDj: topDj ? { nickname: topDj.nickname, karmaScore: topDj.karmaScore } : null,
@@ -616,14 +1021,43 @@ export class RoomStore {
         addedBy: t.addedByNickname,
       })),
     };
+  }
 
-    return { wrapped, state };
+  getLiveStats(): {
+    activeRooms: number;
+    onlineListeners: number;
+    memorySongsPlayed: number;
+    totalRoomsInMemory: number;
+  } {
+    let activeRooms = 0;
+    let onlineListeners = 0;
+    let memorySongsPlayed = 0;
+    for (const state of this.rooms.values()) {
+      if (state.room.status === "ACTIVE") {
+        activeRooms++;
+        for (const p of state.participants.values()) {
+          if (p.isConnected) onlineListeners++;
+        }
+      }
+      const playedInHistory = state.history.filter(
+        (t) => t.status === "PLAYED" || t.status === "SKIPPED"
+      ).length;
+      memorySongsPlayed += playedInHistory + (state.playback.nowPlaying ? 1 : 0);
+    }
+    return {
+      activeRooms,
+      onlineListeners,
+      memorySongsPlayed,
+      totalRoomsInMemory: this.rooms.size,
+    };
   }
 
   getSkipState(state: InternalRoomState): SkipVoteState {
     let skipCount = 0;
     let keepCount = 0;
-    for (const v of state.skipVotes.values()) {
+    for (const [participantId, v] of state.skipVotes.entries()) {
+      const p = state.participants.get(participantId);
+      if (!p || !p.isConnected) continue;
       if (v === "skip") skipCount++;
       else keepCount++;
     }
@@ -635,13 +1069,37 @@ export class RoomStore {
     return { skipCount, keepCount, requiredNetSkips };
   }
 
+  private maskItemForClient(item: QueueItem, mysteryMode: boolean): QueueItem {
+    if (!mysteryMode || item.isAutoDj) return item;
+    return { ...item, addedByNickname: "Mystery DJ" };
+  }
+
+  getClientQueue(state: InternalRoomState): QueueItem[] {
+    return state.queue.map((q) => this.maskItemForClient(q, state.room.settings.mysteryMode));
+  }
+
+  getClientHistory(state: InternalRoomState): QueueItem[] {
+    return [...state.history].reverse();
+  }
+
+  getClientPlayback(state: InternalRoomState): PlaybackState {
+    if (!state.playback.nowPlaying || !state.room.settings.mysteryMode) {
+      return state.playback;
+    }
+    return {
+      ...state.playback,
+      nowPlaying: this.maskItemForClient(state.playback.nowPlaying, true),
+    };
+  }
+
   getSnapshot(state: InternalRoomState, self: Participant): RoomSnapshot {
     return {
       room: state.room,
       self,
       participants: [...state.participants.values()],
-      playback: state.playback,
-      queue: state.queue,
+      playback: this.getClientPlayback(state),
+      queue: this.getClientQueue(state),
+      history: this.getClientHistory(state),
       skipState: this.getSkipState(state),
       serverNowMs: Date.now(),
     };

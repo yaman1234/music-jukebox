@@ -7,19 +7,27 @@ import { io, type Socket } from "socket.io-client";
 import {
   ArrowDown,
   ArrowUp,
+  Bot,
   Check,
   Coins,
   Copy,
   Crown,
+  EyeOff,
   Headphones,
+  History,
+  KeyRound,
   Lock,
+  MessageSquareHeart,
+  Mic2,
   Pause,
   Play,
   Power,
   QrCode,
   Radio,
+  RotateCcw,
   Scissors,
   Settings,
+  Shield,
   SkipForward,
   Trash2,
   Tv,
@@ -49,6 +57,8 @@ import {
 } from "@/components/FloatingReactions";
 import { SkipTugOfWar } from "@/components/SkipTugOfWar";
 import { PartyWrappedModal } from "@/components/PartyWrappedModal";
+import { LyricsPanel } from "@/components/LyricsPanel";
+import { saveRecentRoom } from "@/lib/recentRooms";
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
 
@@ -61,13 +71,16 @@ export default function RoomPage() {
   const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState(0);
   const [hostConnected, setHostConnected] = useState(true);
   const [needsNickname, setNeedsNickname] = useState(false);
+  const [needsPasscode, setNeedsPasscode] = useState(false);
   const [nicknameInput, setNicknameInput] = useState("");
+  const [passcodeInput, setPasscodeInput] = useState("");
   const [statusError, setStatusError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [rightTab, setRightTab] = useState<"queue" | "lyrics" | "history">("queue");
   const [elapsedSec, setElapsedSec] = useState(0);
   const [mySkipChoice, setMySkipChoice] = useState<"skip" | "keep" | null>(null);
   const [reactions, setReactions] = useState<FloatingReactionItem[]>([]);
@@ -81,7 +94,7 @@ export default function RoomPage() {
   }, []);
 
   const connectAndJoin = useCallback(
-    (nickname: string, existingToken?: string) => {
+    (nickname: string, existingToken?: string, passcode?: string) => {
       if (!roomCode) return;
 
       socketRef.current?.disconnect();
@@ -92,26 +105,44 @@ export default function RoomPage() {
       socketRef.current = socket;
 
       socket.on("connect", () => {
-        socket.emit("room:join", { roomCode, nickname, guestToken: existingToken }, (res) => {
-          if (!res.ok || !res.data) {
-            setStatusError(res.error ?? "Failed to join room");
-            return;
+        socket.emit(
+          "room:join",
+          { roomCode, nickname, guestToken: existingToken, passcode },
+          (res) => {
+            if (!res.ok || !res.data) {
+              if (res.error === "PASSCODE_REQUIRED" || res.error === "Invalid room passcode") {
+                setNeedsPasscode(true);
+                setNeedsNickname(false);
+                setStatusError(res.error === "Invalid room passcode" ? res.error : null);
+                return;
+              }
+              setStatusError(res.error ?? "Failed to join room");
+              return;
+            }
+            localStorage.setItem(`vq_token_${roomCode}`, res.data.guestToken);
+            localStorage.setItem(`vq_nick_${roomCode}`, res.data.snapshot.self.nickname);
+            saveRecentRoom({
+              code: roomCode,
+              name: res.data.snapshot.room.name,
+              role: res.data.snapshot.self.role === "ADMIN" ? "ADMIN" : "GUEST",
+            });
+            setServerTimeOffsetMs(res.data.snapshot.serverNowMs - Date.now());
+            const host = res.data.snapshot.participants.find(
+              (p) => p.id === res.data!.snapshot.room.hostParticipantId
+            );
+            setHostConnected(host ? host.isConnected : true);
+            setSnapshot(res.data.snapshot);
+            setNeedsNickname(false);
+            setNeedsPasscode(false);
+            setStatusError(null);
           }
-          localStorage.setItem(`vq_token_${roomCode}`, res.data.guestToken);
-          localStorage.setItem(`vq_nick_${roomCode}`, res.data.snapshot.self.nickname);
-          setServerTimeOffsetMs(res.data.snapshot.serverNowMs - Date.now());
-          const host = res.data.snapshot.participants.find(
-            (p) => p.id === res.data!.snapshot.room.hostParticipantId
-          );
-          setHostConnected(host ? host.isConnected : true);
-          setSnapshot(res.data.snapshot);
-          setNeedsNickname(false);
-          setStatusError(null);
-        });
+        );
       });
 
-      socket.on("queue:updated", ({ queue }) => {
-        setSnapshot((prev) => (prev ? { ...prev, queue } : prev));
+      socket.on("queue:updated", ({ queue, history }) => {
+        setSnapshot((prev) =>
+          prev ? { ...prev, queue, history: history ?? prev.history } : prev
+        );
       });
 
       socket.on("playback:updated", ({ playback, serverNowMs }) => {
@@ -120,6 +151,7 @@ export default function RoomPage() {
           if (!prev) return prev;
           if (prev.playback.nowPlaying?.id !== playback.nowPlaying?.id) {
             setMySkipChoice(null);
+            setElapsedSec(playback.offsetSec ?? 0);
           }
           return { ...prev, playback, serverNowMs };
         });
@@ -129,7 +161,18 @@ export default function RoomPage() {
         setSnapshot((prev) => {
           if (!prev) return prev;
           const updatedSelf = participants.find((p) => p.id === prev.self.id) ?? prev.self;
-          return { ...prev, participants, self: updatedSelf };
+          const currentHost = participants.find((p) => p.role === "ADMIN");
+          if (currentHost) {
+            setHostConnected(currentHost.isConnected);
+          }
+          return {
+            ...prev,
+            participants,
+            self: updatedSelf,
+            room: currentHost
+              ? { ...prev.room, hostParticipantId: currentHost.id }
+              : prev.room,
+          };
         });
       });
 
@@ -165,11 +208,17 @@ export default function RoomPage() {
         }, 2700);
       });
 
+      socket.on("room:mystery_reveal", ({ trackTitle, addedByNickname, bonusKarma }) => {
+        showTransientNotice(
+          `🎭 Mystery DJ Reveal: "${trackTitle}" was picked by ${addedByNickname} (+${bonusKarma} DJ Karma!)`
+        );
+      });
+
       socket.on("room:ended", ({ wrapped: summary }) => {
         setWrapped(summary);
       });
     },
-    [roomCode]
+    [roomCode, showTransientNotice]
   );
 
   useEffect(() => {
@@ -189,7 +238,13 @@ export default function RoomPage() {
     };
   }, [roomCode, connectAndJoin]);
 
-  // Live playback progress timer for the Now Playing bar
+  // Live playback progress timer for Guests in HOST_ONLY mode (when no local YouTubePlayer is active).
+  // When a local YouTubePlayer is mounted (Host or Synced Guest), onTimeUpdate is the single source of truth
+  // so elapsedSec never fluctuates between server wall-clock and player time.
+  const hasLocalPlayer = Boolean(
+    snapshot && (snapshot.self.role === "ADMIN" || snapshot.room.playbackMode === "SYNCED")
+  );
+
   useEffect(() => {
     const playback = snapshot?.playback;
     if (!playback?.nowPlaying) {
@@ -207,21 +262,50 @@ export default function RoomPage() {
       return dur > 0 ? Math.min(raw, dur) : raw;
     };
 
-    setElapsedSec(computeElapsed());
-    if (!playback.isPlaying) return;
+    if (!hasLocalPlayer) {
+      setElapsedSec(computeElapsed());
+    }
+    if (!playback.isPlaying || hasLocalPlayer) return;
 
     const interval = setInterval(() => {
       setElapsedSec(computeElapsed());
-    }, 1000);
+    }, 250);
 
     return () => clearInterval(interval);
-  }, [snapshot?.playback, serverTimeOffsetMs]);
+  }, [snapshot?.playback, serverTimeOffsetMs, hasLocalPlayer]);
+
+  useEffect(() => {
+    if (rightTab === "lyrics" && !snapshot?.playback.nowPlaying) {
+      setRightTab("queue");
+    }
+  }, [rightTab, snapshot?.playback.nowPlaying]);
 
   function handleJoinWithNickname(e: React.FormEvent) {
     e.preventDefault();
     const nick = nicknameInput.trim() || "Guest";
     localStorage.setItem(`vq_nick_${roomCode}`, nick);
-    connectAndJoin(nick);
+    connectAndJoin(nick, undefined, passcodeInput.trim() || undefined);
+  }
+
+  function handleJoinWithPasscode(e: React.FormEvent) {
+    e.preventDefault();
+    const nick = localStorage.getItem(`vq_nick_${roomCode}`) || nicknameInput.trim() || "Guest";
+    connectAndJoin(nick, undefined, passcodeInput.trim());
+  }
+
+  function handleSetRole(
+    targetParticipantId: string,
+    action: "promote_cohost" | "demote_guest" | "transfer_host"
+  ) {
+    if (
+      action === "transfer_host" &&
+      !window.confirm("Transfer primary Host role to this participant? You will become a Co-Host.")
+    ) {
+      return;
+    }
+    socketRef.current?.emit("participant:set_role", { roomCode, targetParticipantId, action }, (res) => {
+      if (!res.ok && res.error) setStatusError(res.error);
+    });
   }
 
   function handleAddSong(payload: {
@@ -229,6 +313,7 @@ export default function RoomPage() {
     title?: string;
     channelName?: string;
     durationSec?: number;
+    dedication?: string;
   }) {
     if (!socketRef.current) return;
     setAdding(true);
@@ -270,7 +355,7 @@ export default function RoomPage() {
       if (!res.ok && res.error) {
         setStatusError(res.error);
       } else {
-        setMySkipChoice(choice);
+        setMySkipChoice((prev) => (prev === choice ? null : choice));
       }
     });
   }
@@ -337,6 +422,48 @@ export default function RoomPage() {
     }
   }
 
+  if (needsPasscode) {
+    return (
+      <main className="flex min-h-screen items-center justify-center px-4 py-12">
+        <form
+          onSubmit={handleJoinWithPasscode}
+          className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-6"
+        >
+          <div>
+            <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
+              <KeyRound className="h-3.5 w-3.5" /> Private Room {roomCode}
+            </p>
+            <h1 className="mt-1 text-xl font-bold">Enter Room Passcode</h1>
+          </div>
+          {statusError && (
+            <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              {statusError}
+            </p>
+          )}
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            placeholder="4-digit PIN"
+            value={passcodeInput}
+            onChange={(e) => setPasscodeInput(e.target.value)}
+            autoFocus
+            className="rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-center font-mono text-lg tracking-widest outline-none focus:border-violet-500"
+          />
+          <button
+            type="submit"
+            className="rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500"
+          >
+            Unlock &amp; Enter Room
+          </button>
+          <Link href="/" className="text-center text-xs text-zinc-400 hover:text-white">
+            Back to Home
+          </Link>
+        </form>
+      </main>
+    );
+  }
+
   if (needsNickname) {
     return (
       <main className="flex min-h-screen items-center justify-center px-4 py-12">
@@ -376,12 +503,29 @@ export default function RoomPage() {
           <p className="text-lg font-medium text-zinc-200">
             {statusError ? statusError : `Connecting to ${roomCode}...`}
           </p>
+          {statusError && (
+            <div className="mt-4 flex items-center justify-center gap-2">
+              <Link
+                href={`/room/${roomCode}/wrapped`}
+                className="inline-block rounded-xl bg-zinc-800 px-4 py-2 text-sm font-semibold text-zinc-200 transition hover:bg-zinc-700"
+              >
+                View Party History
+              </Link>
+              <Link
+                href="/"
+                className="inline-block rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-500"
+              >
+                Back to Home
+              </Link>
+            </div>
+          )}
         </div>
       </main>
     );
   }
 
   const isAdmin = snapshot.self.role === "ADMIN";
+  const isModerator = snapshot.self.role === "ADMIN" || snapshot.self.role === "CO_HOST";
   const onlineCount = snapshot.participants.filter((p) => p.isConnected).length;
   const nowPlaying = snapshot.playback.nowPlaying;
   const isPlaying = snapshot.playback.isPlaying;
@@ -395,16 +539,26 @@ export default function RoomPage() {
     .slice(0, 3);
 
   return (
-    <main className="mx-auto max-w-4xl px-4 py-8">
+    <main className="mx-auto max-w-7xl px-4 py-6 lg:px-8">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-4">
         <div>
           <h1 className="text-2xl font-bold">{snapshot.room.name}</h1>
           <p className="text-sm text-zinc-400">
             Room Code: <span className="font-mono font-semibold text-violet-400">{roomCode}</span> ·{" "}
-            {isAdmin ? "Host" : "Guest"} ({snapshot.self.nickname}) ·{" "}
+            {snapshot.self.role === "ADMIN"
+              ? "Host"
+              : snapshot.self.role === "CO_HOST"
+                ? "Co-Host"
+                : "Guest"}{" "}
+            ({snapshot.self.nickname}) ·{" "}
             <span className="text-zinc-300">
               {playbackMode === "SYNCED" ? "Synced Mode" : "Host Speaker"}
             </span>
+            {snapshot.room.hasPasscode && (
+              <span className="ml-1.5 inline-flex items-center gap-0.5 text-xs text-amber-400">
+                · <KeyRound className="h-3 w-3" /> Private
+              </span>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -444,7 +598,7 @@ export default function RoomPage() {
           >
             <Tv className="h-3.5 w-3.5 text-fuchsia-400" /> TV
           </Link>
-          {isAdmin && (
+          {isModerator && (
             <>
               <button
                 onClick={() =>
@@ -477,14 +631,16 @@ export default function RoomPage() {
               >
                 <Settings className="h-3.5 w-3.5" /> Rules
               </button>
-              <button
-                onClick={handleEndParty}
-                className="flex items-center gap-1.5 rounded-full bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-300 ring-1 ring-rose-500/30 transition hover:bg-rose-500/25"
-                title="End party and show Party Wrapped"
-              >
-                <Power className="h-3.5 w-3.5" /> End
-              </button>
             </>
+          )}
+          {isAdmin && (
+            <button
+              onClick={handleEndParty}
+              className="flex items-center gap-1.5 rounded-full bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-300 ring-1 ring-rose-500/30 transition hover:bg-rose-500/25"
+              title="End party and show Party Wrapped"
+            >
+              <Power className="h-3.5 w-3.5" /> End
+            </button>
           )}
           <div className="flex items-center gap-2 rounded-full bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-300 ring-1 ring-zinc-800">
             <Users className="h-3.5 w-3.5 text-emerald-400" />
@@ -493,8 +649,8 @@ export default function RoomPage() {
         </div>
       </header>
 
-      {/* Host Room Settings Drawer */}
-      {isAdmin && showSettings && (
+      {/* Host / Co-Host Room Settings Drawer */}
+      {isModerator && showSettings && (
         <section className="mb-6 space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -592,6 +748,58 @@ export default function RoomPage() {
             </button>
           </div>
 
+          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <Bot className="h-3.5 w-3.5 text-violet-400" /> Auto-DJ Filler
+              </p>
+              <p className="text-xs text-zinc-500">
+                When the queue runs empty, automatically queue 2 related tracks so music never stops.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateSettings({
+                  settings: { autoDjEnabled: !settings.autoDjEnabled },
+                })
+              }
+              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                settings.autoDjEnabled
+                  ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-500/40"
+                  : "bg-zinc-800 text-zinc-400"
+              }`}
+            >
+              {settings.autoDjEnabled ? "Enabled" : "Disabled"}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <EyeOff className="h-3.5 w-3.5 text-fuchsia-400" /> Blind / Mystery Mode (Aux Roulette)
+              </p>
+              <p className="text-xs text-zinc-500">
+                Hide who queued each song until it finishes playing (+10 bonus DJ Karma if not skipped!).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateSettings({
+                  settings: { mysteryMode: !settings.mysteryMode },
+                })
+              }
+              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                settings.mysteryMode
+                  ? "bg-fuchsia-500/20 text-fuchsia-300 ring-1 ring-fuchsia-500/40"
+                  : "bg-zinc-800 text-zinc-400"
+              }`}
+            >
+              {settings.mysteryMode ? "Enabled" : "Disabled"}
+            </button>
+          </div>
+
           <div className="grid gap-4 border-t border-zinc-800/80 pt-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1.5 text-xs text-zinc-400">
               <span>Max queued songs per guest ({settings.maxSongsPerUser})</span>
@@ -623,6 +831,63 @@ export default function RoomPage() {
               />
             </label>
           </div>
+
+          {/* Pass the Mic: Co-Host & Host Transfer */}
+          {isAdmin && snapshot.participants.length > 1 && (
+            <div className="border-t border-zinc-800/80 pt-3">
+              <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <Shield className="h-3.5 w-3.5 text-emerald-400" /> Pass the Mic — Co-Hosts &amp; Transfer Host
+              </p>
+              <ul className="space-y-1.5">
+                {snapshot.participants
+                  .filter((p) => p.id !== snapshot.self.id)
+                  .map((p) => (
+                    <li
+                      key={p.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-zinc-950/70 px-3 py-2 text-xs"
+                    >
+                      <span className="flex items-center gap-2 text-zinc-200">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            p.isConnected ? "bg-emerald-400" : "bg-zinc-600"
+                          }`}
+                        />
+                        <span>{p.nickname}</span>
+                        <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                          {p.role === "CO_HOST" ? "Co-Host" : "Guest"}
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {p.role === "CO_HOST" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleSetRole(p.id, "demote_guest")}
+                            className="rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-700"
+                          >
+                            Remove Co-Host
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSetRole(p.id, "promote_cohost")}
+                            className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/30"
+                          >
+                            Make Co-Host
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleSetRole(p.id, "transfer_host")}
+                          className="rounded-lg bg-violet-500/20 px-2.5 py-1 text-[11px] font-medium text-violet-300 hover:bg-violet-500/30"
+                        >
+                          Make Host
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 
@@ -647,263 +912,450 @@ export default function RoomPage() {
         </div>
       )}
 
-      {/* Now Playing */}
-      <section className="mb-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-violet-400">
-              Now Playing (#1)
-            </span>
-            {nowPlaying && (
-              <span
-                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                  isPlaying
-                    ? "bg-emerald-500/15 text-emerald-300"
-                    : "bg-zinc-800 text-zinc-400"
-                }`}
-              >
-                {isPlaying ? "Playing" : "Paused"}
-              </span>
-            )}
-            {nowPlaying && settings.sponsorBlockEnabled && nowPlaying.skipSegments.length > 0 && (
-              <span
-                className="flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-300"
-                title="Non-music intros/outros will be auto-skipped"
-              >
-                <Scissors className="h-3 w-3" /> SponsorBlock ({nowPlaying.skipSegments.length})
-              </span>
-            )}
-          </div>
-          {isAdmin && nowPlaying && (
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => handlePlaybackControl(isPlaying ? "pause" : "play")}
-                className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-700"
-              >
-                {isPlaying ? (
-                  <>
-                    <Pause className="h-3.5 w-3.5" /> Pause
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-3.5 w-3.5" /> Play
-                  </>
+      {/* Two-Column Room Layout: Video + Controls on Left, Up Next / Lyrics on Right */}
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,1fr)]">
+        {/* Left Column: Now Playing + Leaderboard + Add Song */}
+        <div className="min-w-0">
+          {/* Now Playing */}
+          <section className="mb-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-violet-400">
+                  Now Playing (#1)
+                </span>
+                {nowPlaying && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                      isPlaying
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {isPlaying ? "Playing" : "Paused"}
+                  </span>
                 )}
-              </button>
-              <button
-                onClick={() => handlePlaybackControl("skip")}
-                className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-700"
-              >
-                <SkipForward className="h-3.5 w-3.5" /> Skip
-              </button>
+                {nowPlaying && settings.sponsorBlockEnabled && nowPlaying.skipSegments.length > 0 && (
+                  <span
+                    className="flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-300"
+                    title="Non-music intros/outros will be auto-skipped"
+                  >
+                    <Scissors className="h-3 w-3" /> SponsorBlock ({nowPlaying.skipSegments.length})
+                  </span>
+                )}
+              </div>
+              {nowPlaying && (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setRightTab((t) => (t === "lyrics" ? "queue" : "lyrics"))}
+                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                      rightTab === "lyrics"
+                        ? "bg-violet-600/25 text-violet-300 ring-1 ring-violet-500/40"
+                        : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                    }`}
+                  >
+                    <Mic2 className="h-3.5 w-3.5" /> {rightTab === "lyrics" ? "Show Queue" : "Lyrics"}
+                  </button>
+                  {isModerator && (
+                    <>
+                      <button
+                        onClick={() => handlePlaybackControl(isPlaying ? "pause" : "play")}
+                        className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-700"
+                      >
+                        {isPlaying ? (
+                          <>
+                            <Pause className="h-3.5 w-3.5" /> Pause
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5" /> Play
+                          </>
+                        )}
+                      </button>
+                      <button
+                        onClick={() => handlePlaybackControl("skip")}
+                        className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-700"
+                      >
+                        <SkipForward className="h-3.5 w-3.5" /> Skip
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
+            {nowPlaying ? (
+              <>
+                <div className="flex flex-col gap-4">
+                  {isAdmin || playbackMode === "SYNCED" ? (
+                    <YouTubePlayer
+                      key={isAdmin ? "host" : "synced_guest"}
+                      mode={isAdmin ? "host" : "synced_guest"}
+                      fullWidth
+                      videoId={nowPlaying.youtubeVideoId}
+                      isPlaying={isPlaying}
+                      offsetSec={snapshot.playback.offsetSec}
+                      startedAtServerMs={snapshot.playback.startedAtServerMs}
+                      serverTimeOffsetMs={serverTimeOffsetMs}
+                      skipSegments={nowPlaying.skipSegments}
+                      sponsorBlockEnabled={settings.sponsorBlockEnabled}
+                      onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
+                      onError={isAdmin ? handlePlayerError : undefined}
+                      onPlayStateChange={
+                        isAdmin
+                          ? (playing, currentTimeSec) =>
+                              handlePlaybackControl(playing ? "play" : "pause", currentTimeSec)
+                          : undefined
+                      }
+                      onSponsorSkip={handleSponsorSkip}
+                      onTimeUpdate={(t) => setElapsedSec(t)}
+                    />
+                  ) : (
+                    <img
+                      src={nowPlaying.thumbnailUrl}
+                      alt={nowPlaying.title}
+                      className="aspect-video w-full rounded-xl object-cover"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-semibold sm:text-xl">{nowPlaying.title}</h2>
+                    <p className="text-sm text-zinc-400">
+                      {nowPlaying.channelName} ·{" "}
+                      <span className="text-zinc-500">
+                        {nowPlaying.isAutoDj
+                          ? "🤖 Auto-DJ"
+                          : `Added by ${nowPlaying.addedByNickname}`}
+                      </span>
+                    </p>
+
+                    {nowPlaying.dedication && (
+                      <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-pink-500/15 px-3 py-1 text-xs font-medium text-pink-200 ring-1 ring-pink-500/30">
+                        <MessageSquareHeart className="h-3.5 w-3.5 shrink-0" />
+                        <span>&ldquo;{nowPlaying.dedication}&rdquo;</span>
+                      </p>
+                    )}
+
+                    {durationSec > 0 && (
+                      <div className="mt-4">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                          <div
+                            className="h-full rounded-full bg-violet-500 transition-all duration-300"
+                            style={{ width: `${progressPct}%` }}
+                          />
+                        </div>
+                        <div className="mt-1 flex justify-between font-mono text-[11px] text-zinc-500">
+                          <span>{formatDuration(elapsedSec)}</span>
+                          <span>{formatDuration(durationSec)}</span>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="mt-4">
+                      <ReactionBar onSend={handleSendReaction} />
+                    </div>
+                  </div>
+                </div>
+
+                <SkipTugOfWar
+                  skipState={snapshot.skipState}
+                  myChoice={mySkipChoice}
+                  onVote={handleSkipVote}
+                />
+              </>
+            ) : (
+              <div className="flex aspect-video w-full flex-col items-center justify-center rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 p-6 text-center">
+                <p className="text-sm font-medium text-zinc-300">No song playing yet</p>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Search YouTube or paste a video / playlist URL below to get the party started!
+                </p>
+              </div>
+            )}
+          </section>
+
+          {/* DJ Karma Leaderboard Strip */}
+          {leaderboard.length > 0 && (
+            <section className="flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 px-4 py-3">
+              <span className="mr-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
+                <Crown className="h-3.5 w-3.5" /> Top DJs
+              </span>
+              {leaderboard.map((dj, idx) => (
+                <span
+                  key={dj.id}
+                  className={`rounded-full px-3 py-1 text-xs font-medium ${
+                    idx === 0
+                      ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40"
+                      : "bg-zinc-800/80 text-zinc-300"
+                  }`}
+                >
+                  {idx === 0 ? "👑 " : `#${idx + 1} `}
+                  {dj.nickname} · {dj.karmaScore}
+                </span>
+              ))}
+            </section>
           )}
         </div>
-        {nowPlaying ? (
-          <>
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-              {isAdmin || playbackMode === "SYNCED" ? (
-                <YouTubePlayer
-                  mode={isAdmin ? "host" : "synced_guest"}
-                  videoId={nowPlaying.youtubeVideoId}
-                  isPlaying={isPlaying}
-                  offsetSec={snapshot.playback.offsetSec}
-                  startedAtServerMs={snapshot.playback.startedAtServerMs}
-                  serverTimeOffsetMs={serverTimeOffsetMs}
-                  skipSegments={nowPlaying.skipSegments}
-                  sponsorBlockEnabled={settings.sponsorBlockEnabled}
-                  onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
-                  onError={isAdmin ? handlePlayerError : undefined}
-                  onPlayStateChange={
-                    isAdmin
-                      ? (playing, currentTimeSec) =>
-                          handlePlaybackControl(playing ? "play" : "pause", currentTimeSec)
-                      : undefined
-                  }
-                  onSponsorSkip={handleSponsorSkip}
-                />
-              ) : (
-                <img
-                  src={nowPlaying.thumbnailUrl}
-                  alt={nowPlaying.title}
-                  className="aspect-video w-full rounded-xl object-cover sm:w-56"
-                />
-              )}
-              <div className="min-w-0 flex-1">
-                <h2 className="text-lg font-semibold">{nowPlaying.title}</h2>
-                <p className="text-sm text-zinc-400">{nowPlaying.channelName}</p>
-                <p className="mt-1.5 text-xs text-zinc-500">
-                  Added by {nowPlaying.addedByNickname}
-                </p>
 
-                {durationSec > 0 && (
-                  <div className="mt-4">
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-                      <div
-                        className="h-full rounded-full bg-violet-500 transition-all duration-500"
-                        style={{ width: `${progressPct}%` }}
-                      />
-                    </div>
-                    <div className="mt-1 flex justify-between font-mono text-[11px] text-zinc-500">
-                      <span>{formatDuration(elapsedSec)}</span>
-                      <span>{formatDuration(durationSec)}</span>
-                    </div>
-                  </div>
-                )}
+        {/* Right Column: Search/Add on top, followed by Up Next Queue OR Synced Lyrics */}
+        <aside className="min-w-0 lg:sticky lg:top-6">
+          {/* Add Song / Search / Playlist Import Panel */}
+          <AddSongPanel
+            isAdmin={isModerator}
+            disabled={settings.queueLocked && !isModerator}
+            lockedForGuest={settings.queueLocked && !isModerator}
+            adding={adding}
+            onAddSong={handleAddSong}
+            onImportPlaylist={handleImportPlaylist}
+          />
 
-                <div className="mt-4">
-                  <ReactionBar onSend={handleSendReaction} />
-                </div>
-              </div>
-            </div>
-
-            <SkipTugOfWar
-              skipState={snapshot.skipState}
-              myChoice={mySkipChoice}
-              onVote={handleSkipVote}
-            />
-          </>
-        ) : (
-          <p className="text-sm text-zinc-400">
-            No song playing yet. Search YouTube or paste a link below to start!
-          </p>
-        )}
-      </section>
-
-      {/* DJ Karma Leaderboard Strip */}
-      {leaderboard.length > 0 && (
-        <section className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 px-4 py-3">
-          <span className="mr-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
-            <Crown className="h-3.5 w-3.5" /> Top DJs
-          </span>
-          {leaderboard.map((dj, idx) => (
-            <span
-              key={dj.id}
-              className={`rounded-full px-3 py-1 text-xs font-medium ${
-                idx === 0
-                  ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40"
-                  : "bg-zinc-800/80 text-zinc-300"
+          <div className="mb-3 flex items-center justify-between gap-1 rounded-xl border border-zinc-800 bg-zinc-900/80 p-1">
+            <button
+              type="button"
+              onClick={() => setRightTab("queue")}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                rightTab === "queue"
+                  ? "bg-violet-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-white"
               }`}
             >
-              {idx === 0 ? "👑 " : `#${idx + 1} `}
-              {dj.nickname} · {dj.karmaScore}
-            </span>
-          ))}
-        </section>
-      )}
-
-      {/* Add Song / Search / Playlist Import Panel */}
-      <AddSongPanel
-        isAdmin={isAdmin}
-        disabled={settings.queueLocked && !isAdmin}
-        lockedForGuest={settings.queueLocked && !isAdmin}
-        adding={adding}
-        onAddSong={handleAddSong}
-        onImportPlaylist={handleImportPlaylist}
-      />
-
-      {/* Up Next Voting Queue */}
-      <section>
-        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-zinc-400">
-          Up Next ({snapshot.queue.length}) — Highest Vote Plays #2
-        </h2>
-        {snapshot.queue.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">
-            Queue is empty. Add a track and vote it to the top!
+              <span>Up Next</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                  rightTab === "queue" ? "bg-white/20 text-white" : "bg-zinc-800 text-zinc-400"
+                }`}
+              >
+                {snapshot.queue.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("lyrics")}
+              disabled={!nowPlaying}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition disabled:opacity-40 ${
+                rightTab === "lyrics"
+                  ? "bg-violet-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <Mic2 className="h-3.5 w-3.5" />
+              <span>Lyrics</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("history")}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                rightTab === "history"
+                  ? "bg-violet-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              <span>History</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                  rightTab === "history" ? "bg-white/20 text-white" : "bg-zinc-800 text-zinc-400"
+                }`}
+              >
+                {snapshot.history?.length ?? 0}
+              </span>
+            </button>
           </div>
-        ) : (
-          <ul className="space-y-2.5">
-            {snapshot.queue.map((item, idx) => {
-              const myVote = item.votesByParticipant[snapshot.self.id] ?? 0;
-              return (
-                <li
-                  key={item.id}
-                  className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3"
-                >
-                  <span className="w-6 text-center font-mono text-xs text-zinc-500">
-                    #{idx + 2}
-                  </span>
-                  <img
-                    src={item.thumbnailUrl}
-                    alt={item.title}
-                    className="h-12 w-20 rounded-lg object-cover"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{item.title}</p>
-                    <p className="truncate text-xs text-zinc-400">
-                      {item.channelName}
-                      {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""} · added
-                      by {item.addedByNickname}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {votingMode === "TOKENS" ? (
-                      <>
-                        <span className="min-w-[2.5ch] text-center font-mono text-sm font-semibold text-amber-300">
-                          {item.netVotes}
-                        </span>
-                        <button
-                          onClick={() => handleVote(item.id, 1)}
-                          disabled={snapshot.self.tokensRemaining < 1}
-                          className="rounded-lg bg-zinc-800 px-2 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-violet-600 hover:text-white disabled:opacity-40"
-                          title="Spend 1 Vibe Token (+1)"
-                        >
-                          +1
-                        </button>
-                        <button
-                          onClick={() => handleVote(item.id, 3)}
-                          disabled={snapshot.self.tokensRemaining < 3}
-                          className="flex items-center gap-0.5 rounded-lg bg-amber-500/20 px-2 py-1.5 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/40 transition hover:bg-amber-500 hover:text-zinc-950 disabled:opacity-40"
-                          title="Super-Boost: Spend 3 Vibe Tokens (+3)"
-                        >
-                          <Zap className="h-3 w-3" /> +3
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          onClick={() => handleVote(item.id, 1)}
-                          className={`rounded-lg p-1.5 transition ${
-                            myVote === 1
-                              ? "bg-emerald-500/20 text-emerald-400"
-                              : "bg-zinc-800 text-zinc-400 hover:text-white"
-                          }`}
-                          title="Upvote"
-                        >
-                          <ArrowUp className="h-4 w-4" />
-                        </button>
-                        <span className="min-w-[2ch] text-center font-mono text-sm font-semibold">
-                          {item.netVotes}
-                        </span>
-                        <button
-                          onClick={() => handleVote(item.id, -1)}
-                          className={`rounded-lg p-1.5 transition ${
-                            myVote === -1
-                              ? "bg-rose-500/20 text-rose-400"
-                              : "bg-zinc-800 text-zinc-400 hover:text-white"
-                          }`}
-                          title="Downvote"
-                        >
-                          <ArrowDown className="h-4 w-4" />
-                        </button>
-                      </>
-                    )}
-                    {(isAdmin || item.addedByParticipantId === snapshot.self.id) && (
-                      <button
-                        onClick={() => handleRemove(item.id)}
-                        className="ml-1 rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
-                        title="Remove"
+
+          {rightTab === "lyrics" && nowPlaying ? (
+            <LyricsPanel
+              title={nowPlaying.title}
+              channelName={nowPlaying.channelName}
+              elapsedSec={elapsedSec}
+              variant="sidebar"
+            />
+          ) : rightTab === "history" ? (
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Played, Skipped &amp; Removed ({snapshot.history?.length ?? 0})
+                </h2>
+              </div>
+              {!snapshot.history || snapshot.history.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">
+                  No songs in history yet. Played, skipped, and removed tracks will appear here.
+                </div>
+              ) : (
+                <ul className="max-h-[540px] space-y-2.5 overflow-y-auto pr-1">
+                  {snapshot.history.map((item) => {
+                    const alreadyActive =
+                      nowPlaying?.youtubeVideoId === item.youtubeVideoId ||
+                      snapshot.queue.some((q) => q.youtubeVideoId === item.youtubeVideoId);
+                    const badgeStyle =
+                      item.status === "PLAYED"
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : item.status === "SKIPPED"
+                          ? "bg-amber-500/15 text-amber-300"
+                          : "bg-rose-500/15 text-rose-300";
+                    const badgeLabel =
+                      item.status === "PLAYED"
+                        ? "Played"
+                        : item.status === "SKIPPED"
+                          ? "Skipped"
+                          : "Removed";
+
+                    return (
+                      <li
+                        key={`${item.id}-${item.status}`}
+                        className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5"
                       >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+                        <img
+                          src={item.thumbnailUrl}
+                          alt={item.title}
+                          className="h-11 w-16 shrink-0 rounded-lg object-cover opacity-80"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-sm font-medium text-zinc-200">
+                              {item.title}
+                            </p>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeStyle}`}
+                            >
+                              {badgeLabel}
+                            </span>
+                          </div>
+                          <p className="truncate text-xs text-zinc-400">
+                            {item.channelName} ·{" "}
+                            {item.isAutoDj ? "🤖 Auto-DJ" : item.addedByNickname} · {item.netVotes}{" "}
+                            {Math.abs(item.netVotes) === 1 ? "vote" : "votes"}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleAddSong({
+                              urlOrId: item.youtubeVideoId,
+                              title: item.title,
+                              channelName: item.channelName,
+                              durationSec: item.durationSec,
+                            })
+                          }
+                          disabled={alreadyActive || adding || (settings.queueLocked && !isModerator)}
+                          className="flex shrink-0 items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-violet-600 hover:text-white disabled:opacity-40"
+                          title={alreadyActive ? "Already in queue or playing" : "Re-queue this song"}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          ) : (
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Up Next ({snapshot.queue.length}) — Highest Vote Plays #2
+                </h2>
+              </div>
+              {snapshot.queue.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">
+                  Queue is empty. Add a track and vote it to the top!
+                </div>
+              ) : (
+                <ul className="max-h-[580px] space-y-2.5 overflow-y-auto pr-1">
+                  {snapshot.queue.map((item, idx) => {
+                    const myVote = item.votesByParticipant[snapshot.self.id] ?? 0;
+                    return (
+                      <li
+                        key={item.id}
+                        className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5"
+                      >
+                        <span className="w-5 shrink-0 text-center font-mono text-xs text-zinc-500">
+                          #{idx + 2}
+                        </span>
+                        <img
+                          src={item.thumbnailUrl}
+                          alt={item.title}
+                          className="h-11 w-16 shrink-0 rounded-lg object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium">{item.title}</p>
+                          <p className="truncate text-xs text-zinc-400">
+                            {item.channelName}
+                            {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""} ·{" "}
+                            {item.isAutoDj ? "🤖 Auto-DJ" : item.addedByNickname}
+                          </p>
+                          {item.dedication && (
+                            <p className="mt-0.5 truncate text-[11px] text-pink-300">
+                              💌 &ldquo;{item.dedication}&rdquo;
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {votingMode === "TOKENS" ? (
+                            <>
+                              <span className="min-w-[2ch] text-center font-mono text-xs font-semibold text-amber-300">
+                                {item.netVotes}
+                              </span>
+                              <button
+                                onClick={() => handleVote(item.id, 1)}
+                                disabled={snapshot.self.tokensRemaining < 1}
+                                className="rounded-lg bg-zinc-800 px-1.5 py-1 text-xs font-semibold text-zinc-200 transition hover:bg-violet-600 hover:text-white disabled:opacity-40"
+                                title="Spend 1 Vibe Token (+1)"
+                              >
+                                +1
+                              </button>
+                              <button
+                                onClick={() => handleVote(item.id, 3)}
+                                disabled={snapshot.self.tokensRemaining < 3}
+                                className="flex items-center gap-0.5 rounded-lg bg-amber-500/20 px-1.5 py-1 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/40 transition hover:bg-amber-500 hover:text-zinc-950 disabled:opacity-40"
+                                title="Super-Boost: Spend 3 Vibe Tokens (+3)"
+                              >
+                                <Zap className="h-3 w-3" /> +3
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                onClick={() => handleVote(item.id, 1)}
+                                className={`rounded-lg p-1.5 transition ${
+                                  myVote === 1
+                                    ? "bg-emerald-500/20 text-emerald-400"
+                                    : "bg-zinc-800 text-zinc-400 hover:text-white"
+                                }`}
+                                title="Upvote"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="min-w-[2ch] text-center font-mono text-xs font-semibold">
+                                {item.netVotes}
+                              </span>
+                              <button
+                                onClick={() => handleVote(item.id, -1)}
+                                className={`rounded-lg p-1.5 transition ${
+                                  myVote === -1
+                                    ? "bg-rose-500/20 text-rose-400"
+                                    : "bg-zinc-800 text-zinc-400 hover:text-white"
+                                }`}
+                                title="Downvote"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
+                          {(isModerator || item.addedByParticipantId === snapshot.self.id) && (
+                            <button
+                              onClick={() => handleRemove(item.id)}
+                              className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
+                              title="Remove"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+        </aside>
+      </div>
 
       <FloatingReactionsOverlay items={reactions} />
 

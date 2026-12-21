@@ -14,6 +14,7 @@ export interface JoinRoomPayload {
   roomCode: string;
   nickname: string;
   guestToken?: string;
+  passcode?: string;
 }
 
 export interface AddSongPayload {
@@ -22,6 +23,7 @@ export interface AddSongPayload {
   title?: string;
   channelName?: string;
   durationSec?: number;
+  dedication?: string;
 }
 
 export interface ImportPlaylistPayload {
@@ -64,6 +66,12 @@ export interface ReactionPayload {
   emoji: string;
 }
 
+export interface SetParticipantRolePayload {
+  roomCode: string;
+  targetParticipantId: string;
+  action: "promote_cohost" | "demote_guest" | "transfer_host";
+}
+
 export interface ActionAck<T = undefined> {
   ok: boolean;
   error?: string;
@@ -85,6 +93,7 @@ export interface ClientToServerEvents {
   "playback:control": (payload: PlaybackControlPayload, ack: (res: ActionAck) => void) => void;
   "playback:skip_vote": (payload: SkipVotePayload, ack: (res: ActionAck) => void) => void;
   "room:update_settings": (payload: UpdateSettingsPayload, ack: (res: ActionAck) => void) => void;
+  "participant:set_role": (payload: SetParticipantRolePayload, ack: (res: ActionAck) => void) => void;
   "room:end": (payload: { roomCode: string }, ack: (res: ActionAck<{ wrapped: WrappedSummary }>) => void) => void;
   "reaction:send": (payload: ReactionPayload) => void;
 }
@@ -97,9 +106,10 @@ export interface ServerToClientEvents {
     votingMode: VotingMode;
     settings: RoomSettings;
   }) => void;
-  "queue:updated": (payload: { queue: QueueItem[] }) => void;
+  "queue:updated": (payload: { queue: QueueItem[]; history?: QueueItem[] }) => void;
   "playback:updated": (payload: { playback: PlaybackState; serverNowMs: number }) => void;
   "skip:updated": (payload: { skipState: SkipVoteState }) => void;
   "reaction:received": (payload: { emoji: string; nickname: string; id: string }) => void;
+  "room:mystery_reveal": (payload: { trackTitle: string; addedByNickname: string; bonusKarma: number }) => void;
   "room:ended": (payload: { wrapped: WrappedSummary }) => void;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Volume2 } from "lucide-react";
+import { Headphones, Video, Volume2 } from "lucide-react";
 import type { SkipSegment } from "@vibequeue/shared";
 
 interface YTPlayer {
@@ -93,10 +93,12 @@ interface YouTubePlayerProps {
   serverTimeOffsetMs: number;
   skipSegments: SkipSegment[];
   sponsorBlockEnabled: boolean;
+  fullWidth?: boolean;
   onEnded?: () => void;
   onError?: (code: number) => void;
   onPlayStateChange?: (playing: boolean, currentTimeSec: number) => void;
   onSponsorSkip?: (segment: SkipSegment) => void;
+  onTimeUpdate?: (currentTimeSec: number) => void;
 }
 
 export function YouTubePlayer({
@@ -108,10 +110,12 @@ export function YouTubePlayer({
   serverTimeOffsetMs,
   skipSegments,
   sponsorBlockEnabled,
+  fullWidth = false,
   onEnded,
   onError,
   onPlayStateChange,
   onSponsorSkip,
+  onTimeUpdate,
 }: YouTubePlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayer | null>(null);
@@ -120,6 +124,7 @@ export function YouTubePlayer({
   const lastRemoteIsPlayingRef = useRef(isPlaying);
   const lastSkippedSegmentKeyRef = useRef<string | null>(null);
   const [guestUnlocked, setGuestUnlocked] = useState(mode === "host");
+  const [audioOnly, setAudioOnly] = useState(false);
 
   const syncRef = useRef({
     mode,
@@ -142,8 +147,8 @@ export function YouTubePlayer({
     guestUnlocked,
   };
 
-  const callbacksRef = useRef({ onEnded, onError, onPlayStateChange, onSponsorSkip });
-  callbacksRef.current = { onEnded, onError, onPlayStateChange, onSponsorSkip };
+  const callbacksRef = useRef({ onEnded, onError, onPlayStateChange, onSponsorSkip, onTimeUpdate });
+  callbacksRef.current = { onEnded, onError, onPlayStateChange, onSponsorSkip, onTimeUpdate };
 
   const computeTargetSec = () => {
     const s = syncRef.current;
@@ -300,6 +305,23 @@ export function YouTubePlayer({
     return () => clearInterval(timer);
   }, [sponsorBlockEnabled, skipSegments]);
 
+  // High-frequency time update (250ms) for accurate synced karaoke lyrics
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!readyRef.current || !playerRef.current) return;
+      if (syncRef.current.mode === "synced_guest" && !syncRef.current.guestUnlocked) return;
+      const state = playerRef.current.getPlayerState?.();
+      if (state === 1 || state === 2) {
+        const t = playerRef.current.getCurrentTime?.();
+        if (typeof t === "number" && Number.isFinite(t)) {
+          callbacksRef.current.onTimeUpdate?.(t);
+        }
+      }
+    }, 250);
+
+    return () => clearInterval(timer);
+  }, []);
+
   // Drift correction heartbeat every 5 seconds in Synced "Listen Together" mode
   useEffect(() => {
     if (mode !== "synced_guest" || !guestUnlocked) return;
@@ -327,21 +349,55 @@ export function YouTubePlayer({
     }
   }
 
+  const isCollapsedAudio = mode === "synced_guest" && guestUnlocked && audioOnly;
+
   return (
-    <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black sm:w-80">
-      <div ref={containerRef} className="h-full w-full [&>iframe]:h-full [&>iframe]:w-full" />
-      {mode === "synced_guest" && !guestUnlocked && (
-        <button
-          type="button"
-          onClick={handleGuestUnlock}
-          className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-zinc-950/80 text-white backdrop-blur-xs transition hover:bg-zinc-950/70"
-        >
-          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-violet-600 shadow-lg">
-            <Volume2 className="h-6 w-6" />
+    <div className={`flex flex-col gap-2 ${fullWidth ? "w-full" : "sm:w-80"}`}>
+      <div
+        className={
+          isCollapsedAudio
+            ? "pointer-events-none h-px w-px overflow-hidden opacity-0"
+            : "relative aspect-video w-full overflow-hidden rounded-xl bg-black"
+        }
+      >
+        <div ref={containerRef} className="h-full w-full [&>iframe]:h-full [&>iframe]:w-full" />
+        {mode === "synced_guest" && !guestUnlocked && (
+          <button
+            type="button"
+            onClick={handleGuestUnlock}
+            className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-zinc-950/80 text-white backdrop-blur-xs transition hover:bg-zinc-950/70"
+          >
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-violet-600 shadow-lg">
+              <Volume2 className="h-6 w-6" />
+            </span>
+            <span className="text-sm font-semibold">Tap to Join &amp; Unmute</span>
+            <span className="text-xs text-zinc-400">Synced Listen-Together Mode</span>
+          </button>
+        )}
+      </div>
+
+      {mode === "synced_guest" && guestUnlocked && (
+        <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-2 text-xs">
+          <span className="flex items-center gap-1.5 text-emerald-300">
+            <Headphones className="h-3.5 w-3.5" />
+            {audioOnly ? "Audio-Only Synced" : "Synced Audio Active"}
           </span>
-          <span className="text-sm font-semibold">Tap to Join &amp; Unmute</span>
-          <span className="text-xs text-zinc-400">Synced Listen-Together Mode</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setAudioOnly((v) => !v)}
+            className="flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-700"
+          >
+            {audioOnly ? (
+              <>
+                <Video className="h-3 w-3" /> Show Video
+              </>
+            ) : (
+              <>
+                <Headphones className="h-3 w-3" /> Audio-Only
+              </>
+            )}
+          </button>
+        </div>
       )}
     </div>
   );

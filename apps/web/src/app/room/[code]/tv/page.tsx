@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { io, type Socket } from "socket.io-client";
 import { QRCodeSVG } from "qrcode.react";
-import { Crown, Music2, Users } from "lucide-react";
+import { Crown, KeyRound, MessageSquareHeart, Mic2, Music2, Users } from "lucide-react";
 import {
   formatDuration,
   type ClientToServerEvents,
@@ -17,6 +17,7 @@ import {
   type FloatingReactionItem,
 } from "@/components/FloatingReactions";
 import { PartyWrappedModal } from "@/components/PartyWrappedModal";
+import { LyricsPanel } from "@/components/LyricsPanel";
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
 
@@ -24,11 +25,16 @@ export default function TvDisplayPage() {
   const params = useParams<{ code: string }>();
   const roomCode = (params.code ?? "").toUpperCase();
 
+  const socketRef = useRef<Socket<ServerToClientEvents, ClientToServerEvents> | null>(null);
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
   const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [reactions, setReactions] = useState<FloatingReactionItem[]>([]);
   const [wrapped, setWrapped] = useState<WrappedSummary | null>(null);
+  const [mysteryBanner, setMysteryBanner] = useState<string | null>(null);
+  const [showLyrics, setShowLyrics] = useState(false);
+  const [needsPasscode, setNeedsPasscode] = useState(false);
+  const [passcodeInput, setPasscodeInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [joinUrl, setJoinUrl] = useState("");
 
@@ -38,62 +44,86 @@ export default function TvDisplayPage() {
     }
   }, [roomCode]);
 
-  useEffect(() => {
-    if (!roomCode) return;
+  const connectTv = useCallback(
+    (passcode?: string) => {
+      if (!roomCode) return;
 
-    const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(SERVER_URL, {
-      transports: ["websocket", "polling"],
-    });
-
-    const tvToken = localStorage.getItem(`vq_tv_token_${roomCode}`) ?? undefined;
-
-    socket.on("connect", () => {
-      socket.emit("room:join", { roomCode, nickname: "TV Display", guestToken: tvToken }, (res) => {
-        if (!res.ok || !res.data) {
-          setError(res.error ?? "Room not found");
-          return;
-        }
-        localStorage.setItem(`vq_tv_token_${roomCode}`, res.data.guestToken);
-        setServerTimeOffsetMs(res.data.snapshot.serverNowMs - Date.now());
-        setSnapshot(res.data.snapshot);
-        setError(null);
+      socketRef.current?.disconnect();
+      const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(SERVER_URL, {
+        transports: ["websocket", "polling"],
       });
-    });
+      socketRef.current = socket;
 
-    socket.on("queue:updated", ({ queue }) => {
-      setSnapshot((prev) => (prev ? { ...prev, queue } : prev));
-    });
+      const tvToken = localStorage.getItem(`vq_tv_token_${roomCode}`) ?? undefined;
 
-    socket.on("playback:updated", ({ playback, serverNowMs }) => {
-      setServerTimeOffsetMs(serverNowMs - Date.now());
-      setSnapshot((prev) => (prev ? { ...prev, playback, serverNowMs } : prev));
-    });
+      socket.on("connect", () => {
+        socket.emit(
+          "room:join",
+          { roomCode, nickname: "TV Display", guestToken: tvToken, passcode },
+          (res) => {
+            if (!res.ok || !res.data) {
+              if (res.error === "PASSCODE_REQUIRED" || res.error === "Invalid room passcode") {
+                setNeedsPasscode(true);
+                setError(res.error === "Invalid room passcode" ? res.error : null);
+                return;
+              }
+              setError(res.error ?? "Room not found");
+              return;
+            }
+            localStorage.setItem(`vq_tv_token_${roomCode}`, res.data.guestToken);
+            setServerTimeOffsetMs(res.data.snapshot.serverNowMs - Date.now());
+            setSnapshot(res.data.snapshot);
+            setNeedsPasscode(false);
+            setError(null);
+          }
+        );
+      });
 
-    socket.on("room:participants", ({ participants }) => {
-      setSnapshot((prev) => (prev ? { ...prev, participants } : prev));
-    });
+      socket.on("queue:updated", ({ queue }) => {
+        setSnapshot((prev) => (prev ? { ...prev, queue } : prev));
+      });
 
-    socket.on("reaction:received", ({ id, emoji, nickname }) => {
-      const item: FloatingReactionItem = {
-        id,
-        emoji,
-        nickname,
-        offsetPct: 12 + Math.random() * 76,
-      };
-      setReactions((prev) => [...prev.slice(-24), item]);
-      setTimeout(() => {
-        setReactions((prev) => prev.filter((r) => r.id !== id));
-      }, 2700);
-    });
+      socket.on("playback:updated", ({ playback, serverNowMs }) => {
+        setServerTimeOffsetMs(serverNowMs - Date.now());
+        setSnapshot((prev) => (prev ? { ...prev, playback, serverNowMs } : prev));
+      });
 
-    socket.on("room:ended", ({ wrapped: summary }) => {
-      setWrapped(summary);
-    });
+      socket.on("room:participants", ({ participants }) => {
+        setSnapshot((prev) => (prev ? { ...prev, participants } : prev));
+      });
 
+      socket.on("reaction:received", ({ id, emoji, nickname }) => {
+        const item: FloatingReactionItem = {
+          id,
+          emoji,
+          nickname,
+          offsetPct: 12 + Math.random() * 76,
+        };
+        setReactions((prev) => [...prev.slice(-24), item]);
+        setTimeout(() => {
+          setReactions((prev) => prev.filter((r) => r.id !== id));
+        }, 2700);
+      });
+
+      socket.on("room:mystery_reveal", ({ trackTitle, addedByNickname, bonusKarma }) => {
+        const msg = `🎭 Mystery DJ Reveal: "${trackTitle}" was picked by ${addedByNickname} (+${bonusKarma} Karma!)`;
+        setMysteryBanner(msg);
+        setTimeout(() => setMysteryBanner((prev) => (prev === msg ? null : prev)), 6000);
+      });
+
+      socket.on("room:ended", ({ wrapped: summary }) => {
+        setWrapped(summary);
+      });
+    },
+    [roomCode]
+  );
+
+  useEffect(() => {
+    connectTv();
     return () => {
-      socket.disconnect();
+      socketRef.current?.disconnect();
     };
-  }, [roomCode]);
+  }, [connectTv]);
 
   useEffect(() => {
     const playback = snapshot?.playback;
@@ -117,6 +147,46 @@ export default function TvDisplayPage() {
     const timer = setInterval(() => setElapsedSec(compute()), 1000);
     return () => clearInterval(timer);
   }, [snapshot?.playback, serverTimeOffsetMs]);
+
+  if (needsPasscode) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-zinc-950 p-8">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            connectTv(passcodeInput.trim());
+          }}
+          className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6"
+        >
+          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
+            <KeyRound className="h-3.5 w-3.5" /> Private Room {roomCode}
+          </p>
+          <h1 className="text-xl font-bold text-white">Enter PIN for TV Display</h1>
+          {error && (
+            <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              {error}
+            </p>
+          )}
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            placeholder="4-digit PIN"
+            value={passcodeInput}
+            onChange={(e) => setPasscodeInput(e.target.value)}
+            autoFocus
+            className="rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-center font-mono text-lg tracking-widest text-white outline-none focus:border-violet-500"
+          />
+          <button
+            type="submit"
+            className="rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500"
+          >
+            Unlock TV Display
+          </button>
+        </form>
+      </main>
+    );
+  }
 
   if (!snapshot) {
     return (
@@ -173,6 +243,17 @@ export default function TvDisplayPage() {
                 <Crown className="h-4 w-4" /> Top DJ: {topDj.nickname} ({topDj.karmaScore} karma)
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => setShowLyrics((s) => !s)}
+              className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium ring-1 transition ${
+                showLyrics
+                  ? "bg-violet-600/30 text-violet-200 ring-violet-400/50"
+                  : "bg-zinc-900/80 text-zinc-300 ring-zinc-800 hover:bg-zinc-800"
+              }`}
+            >
+              <Mic2 className="h-4 w-4" /> {showLyrics ? "Hide Lyrics" : "Karaoke Lyrics"}
+            </button>
           </div>
         </div>
 
@@ -194,6 +275,12 @@ export default function TvDisplayPage() {
           </div>
         </div>
       </header>
+
+      {mysteryBanner && (
+        <div className="relative z-10 mt-4 rounded-2xl border border-fuchsia-500/40 bg-fuchsia-500/15 px-5 py-3 text-center text-base font-semibold text-fuchsia-200 backdrop-blur-md">
+          {mysteryBanner}
+        </div>
+      )}
 
       {/* Center: Now Playing */}
       <section className="relative z-10 my-8 flex flex-col items-center gap-8 lg:flex-row lg:items-center">
@@ -218,8 +305,24 @@ export default function TvDisplayPage() {
               </h2>
               <p className="mt-3 text-xl text-zinc-300">{nowPlaying.channelName}</p>
               <p className="mt-2 text-sm text-zinc-400">
-                Queued by <span className="font-semibold text-zinc-200">{nowPlaying.addedByNickname}</span>
+                {nowPlaying.isAutoDj ? (
+                  <span className="font-semibold text-violet-300">🤖 Auto-DJ Filler</span>
+                ) : (
+                  <>
+                    Queued by{" "}
+                    <span className="font-semibold text-zinc-200">
+                      {nowPlaying.addedByNickname}
+                    </span>
+                  </>
+                )}
               </p>
+
+              {nowPlaying.dedication && (
+                <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-pink-500/20 px-4 py-1.5 text-base font-medium text-pink-200 ring-1 ring-pink-500/40">
+                  <MessageSquareHeart className="h-4 w-4 shrink-0" />
+                  <span>&ldquo;{nowPlaying.dedication}&rdquo;</span>
+                </p>
+              )}
 
               {durationSec > 0 && (
                 <div className="mt-6 max-w-xl">
@@ -246,6 +349,18 @@ export default function TvDisplayPage() {
           </div>
         )}
       </section>
+
+      {/* Optional Karaoke Lyrics Overlay */}
+      {showLyrics && nowPlaying && (
+        <section className="relative z-10 mb-6">
+          <LyricsPanel
+            title={nowPlaying.title}
+            channelName={nowPlaying.channelName}
+            elapsedSec={elapsedSec}
+            variant="tv"
+          />
+        </section>
+      )}
 
       {/* Bottom: Top 3 Up Next Ticker */}
       <footer className="relative z-10">

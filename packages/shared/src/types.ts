@@ -1,7 +1,7 @@
 export type PlaybackMode = "HOST_ONLY" | "SYNCED";
 export type VotingMode = "CLASSIC" | "TOKENS";
 export type RoomStatus = "ACTIVE" | "ENDED";
-export type ParticipantRole = "ADMIN" | "GUEST";
+export type ParticipantRole = "ADMIN" | "CO_HOST" | "GUEST";
 export type QueueItemStatus = "QUEUED" | "PLAYING" | "PLAYED" | "SKIPPED" | "REMOVED";
 
 export interface RoomSettings {
@@ -10,6 +10,8 @@ export interface RoomSettings {
   skipThresholdRatio: number; // e.g. 0.4 => 40% net skip votes
   queueLocked: boolean;
   sponsorBlockEnabled: boolean;
+  autoDjEnabled: boolean;
+  mysteryMode: boolean;
 }
 
 export interface Room {
@@ -20,6 +22,7 @@ export interface Room {
   playbackMode: PlaybackMode;
   votingMode: VotingMode;
   settings: RoomSettings;
+  hasPasscode: boolean;
   status: RoomStatus;
   createdAt: string;
   endedAt?: string;
@@ -53,6 +56,8 @@ export interface QueueItem {
   skipSegments: SkipSegment[];
   addedByParticipantId: string;
   addedByNickname: string;
+  dedication?: string;
+  isAutoDj?: boolean;
   status: QueueItemStatus;
   netVotes: number;
   /** Map of participantId -> vote weight (+1, -1, or +N tokens) */
@@ -82,6 +87,7 @@ export interface RoomSnapshot {
   participants: Participant[];
   playback: PlaybackState;
   queue: QueueItem[];
+  history: QueueItem[];
   skipState: SkipVoteState;
   serverNowMs: number;
 }
@@ -92,6 +98,19 @@ export interface YouTubeSearchResult {
   channelName: string;
   thumbnailUrl: string;
   durationSec: number;
+}
+
+export interface SyncedLyricLine {
+  timeSec: number;
+  text: string;
+}
+
+export interface LyricsResult {
+  found: boolean;
+  trackName?: string;
+  artistName?: string;
+  syncedLines?: SyncedLyricLine[];
+  plainLyrics?: string;
 }
 
 export interface WrappedSummary {

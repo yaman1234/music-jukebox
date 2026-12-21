@@ -67,6 +67,16 @@ export function getYouTubeThumbnail(videoId: string): string {
   return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 }
 
+/**
+ * Builds an anonymous YouTube temporary playlist URL (no OAuth/sign-in needed).
+ * YouTube supports up to 50 video IDs in watch_videos.
+ */
+export function buildYouTubePlaylistUrl(videoIds: string[]): string | null {
+  const unique = [...new Set(videoIds.filter((id) => VIDEO_ID_REGEX.test(id)))].slice(0, 50);
+  if (unique.length === 0) return null;
+  return `https://www.youtube.com/watch_videos?video_ids=${unique.join(",")}`;
+}
+
 export function formatDuration(totalSeconds: number): string {
   if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return "0:00";
   const secs = Math.floor(totalSeconds);
