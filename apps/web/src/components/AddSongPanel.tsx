@@ -263,16 +263,18 @@ export function AddSongPanel({
               {results.map((item) => (
                 <li
                   key={item.videoId}
-                  className="flex items-center gap-3 p-2.5 transition hover:bg-zinc-800/70"
+                  className="flex items-start gap-2.5 p-2.5 transition hover:bg-zinc-800/70 sm:items-center sm:gap-3"
                 >
                   <img
                     src={item.thumbnailUrl}
                     alt={item.title}
-                    className="h-11 w-20 shrink-0 rounded-lg object-cover"
+                    className="h-12 w-20 shrink-0 rounded-lg object-cover sm:h-11"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-zinc-100">{item.title}</p>
-                    <p className="truncate text-xs text-zinc-400">
+                    <p className="break-words text-sm font-medium leading-snug text-zinc-100">
+                      {item.title}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-zinc-400">
                       {item.channelName}
                       {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""}
                     </p>
@@ -284,7 +286,7 @@ export function AddSongPanel({
                       setDropdownOpen(false);
                     }}
                     disabled={adding}
-                    className="flex shrink-0 items-center gap-1 rounded-lg bg-violet-600/20 px-3 py-1.5 text-xs font-semibold text-violet-300 ring-1 ring-violet-500/30 transition hover:bg-violet-600 hover:text-white disabled:opacity-50"
+                    className="flex shrink-0 items-center gap-1 rounded-lg bg-violet-600/20 px-2.5 py-1.5 text-xs font-semibold text-violet-300 ring-1 ring-violet-500/30 transition hover:bg-violet-600 hover:text-white disabled:opacity-50 sm:px-3"
                   >
                     <Plus className="h-3.5 w-3.5" /> Queue
                   </button>

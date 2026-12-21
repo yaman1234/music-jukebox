@@ -588,9 +588,9 @@ export default function RoomPage() {
     .slice(0, 3);
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-6 lg:px-8">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-4">
-        <div className="flex items-start gap-3">
+    <main className="mx-auto max-w-7xl px-3 py-4 sm:px-4 sm:py-6 lg:px-8">
+      <header className="mb-5 flex flex-col gap-3 border-b border-zinc-800 pb-4 sm:mb-6 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
           <Link
             href="/"
             className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-zinc-300 ring-1 ring-zinc-800 transition hover:bg-zinc-800 hover:text-white"
@@ -599,9 +599,11 @@ export default function RoomPage() {
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
-          <div>
-            <h1 className="text-2xl font-bold">{snapshot.room.name}</h1>
-            <p className="text-sm text-zinc-400">
+          <div className="min-w-0">
+            <h1 className="break-words text-xl font-bold leading-tight sm:text-2xl">
+              {snapshot.room.name}
+            </h1>
+            <p className="mt-0.5 text-xs text-zinc-400 sm:text-sm">
               Room Code: <span className="font-mono font-semibold text-violet-400">{roomCode}</span> ·{" "}
               {snapshot.self.role === "ADMIN"
                 ? "Host"
@@ -1026,7 +1028,7 @@ export default function RoomPage() {
         {/* Left Column: Now Playing + Leaderboard + Add Song */}
         <div className="min-w-0">
           {/* Now Playing */}
-          <section className="mb-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5">
+          <section className="mb-5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 sm:mb-6 sm:p-5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-violet-400">
@@ -1135,8 +1137,10 @@ export default function RoomPage() {
                     />
                   )}
                   <div className="min-w-0">
-                    <h2 className="text-lg font-semibold sm:text-xl">{nowPlaying.title}</h2>
-                    <p className="text-sm text-zinc-400">
+                    <h2 className="break-words text-base font-semibold leading-snug sm:text-xl">
+                      {nowPlaying.title}
+                    </h2>
+                    <p className="mt-0.5 break-words text-xs text-zinc-400 sm:text-sm">
                       {nowPlaying.channelName} ·{" "}
                       <span className="text-zinc-500">
                         {nowPlaying.isAutoDj
@@ -1323,46 +1327,52 @@ export default function RoomPage() {
                     return (
                       <li
                         key={`${item.id}-${item.status}`}
-                        className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5"
+                        className="flex flex-col gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 sm:flex-row sm:items-center sm:p-2.5"
                       >
-                        <img
-                          src={item.thumbnailUrl}
-                          alt={item.title}
-                          className="h-11 w-16 shrink-0 rounded-lg object-cover opacity-80"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <p className="truncate text-sm font-medium text-zinc-200">
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+                          <img
+                            src={item.thumbnailUrl}
+                            alt={item.title}
+                            className="h-12 w-20 shrink-0 rounded-lg object-cover opacity-80 sm:h-11 sm:w-16"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="break-words text-sm font-medium leading-snug text-zinc-200">
                               {item.title}
                             </p>
-                            <span
-                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeStyle}`}
-                            >
-                              {badgeLabel}
-                            </span>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
+                              <span
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeStyle}`}
+                              >
+                                {badgeLabel}
+                              </span>
+                              <span className="break-words">
+                                {item.channelName} ·{" "}
+                                {item.isAutoDj ? "🤖 Auto-DJ" : item.addedByNickname} ·{" "}
+                                {item.netVotes}{" "}
+                                {Math.abs(item.netVotes) === 1 ? "vote" : "votes"}
+                              </span>
+                            </div>
                           </div>
-                          <p className="truncate text-xs text-zinc-400">
-                            {item.channelName} ·{" "}
-                            {item.isAutoDj ? "🤖 Auto-DJ" : item.addedByNickname} · {item.netVotes}{" "}
-                            {Math.abs(item.netVotes) === 1 ? "vote" : "votes"}
-                          </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleAddSong({
-                              urlOrId: item.youtubeVideoId,
-                              title: item.title,
-                              channelName: item.channelName,
-                              durationSec: item.durationSec,
-                            })
-                          }
-                          disabled={alreadyActive || adding || (settings.queueLocked && !isModerator)}
-                          className="flex shrink-0 items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-violet-600 hover:text-white disabled:opacity-40"
-                          title={alreadyActive ? "Already in queue or playing" : "Re-queue this song"}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex items-center justify-end border-t border-zinc-800/70 pt-2 sm:border-t-0 sm:pt-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAddSong({
+                                urlOrId: item.youtubeVideoId,
+                                title: item.title,
+                                channelName: item.channelName,
+                                durationSec: item.durationSec,
+                              })
+                            }
+                            disabled={alreadyActive || adding || (settings.queueLocked && !isModerator)}
+                            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-violet-600 hover:text-white disabled:opacity-40 sm:px-2.5"
+                            title={alreadyActive ? "Already in queue or playing" : "Re-queue this song"}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span className="sm:hidden">Re-queue</span>
+                          </button>
+                        </div>
                       </li>
                     );
                   })}
@@ -1387,37 +1397,41 @@ export default function RoomPage() {
                     return (
                       <li
                         key={item.id}
-                        className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5"
+                        className="flex flex-col gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 sm:flex-row sm:items-center sm:p-2.5"
                       >
-                        <span className="w-5 shrink-0 text-center font-mono text-xs text-zinc-500">
-                          #{idx + 2}
-                        </span>
-                        <img
-                          src={item.thumbnailUrl}
-                          alt={item.title}
-                          className="h-11 w-16 shrink-0 rounded-lg object-cover"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <p className="truncate text-sm font-medium">{item.title}</p>
-                            {item.isPinned && (
-                              <span className="shrink-0 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
-                                Pinned
-                              </span>
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+                          <span className="mt-1 w-5 shrink-0 text-center font-mono text-xs text-zinc-500 sm:mt-0">
+                            #{idx + 2}
+                          </span>
+                          <img
+                            src={item.thumbnailUrl}
+                            alt={item.title}
+                            className="h-12 w-20 shrink-0 rounded-lg object-cover sm:h-11 sm:w-16"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="break-words text-sm font-medium leading-snug">
+                                {item.title}
+                              </p>
+                              {item.isPinned && (
+                                <span className="shrink-0 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                                  Pinned
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 break-words text-xs text-zinc-400">
+                              {item.channelName}
+                              {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""}{" "}
+                              · {item.isAutoDj ? "🤖 Auto-DJ" : item.addedByNickname}
+                            </p>
+                            {item.dedication && (
+                              <p className="mt-1 break-words text-[11px] text-pink-300">
+                                💌 &ldquo;{item.dedication}&rdquo;
+                              </p>
                             )}
                           </div>
-                          <p className="truncate text-xs text-zinc-400">
-                            {item.channelName}
-                            {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""} ·{" "}
-                            {item.isAutoDj ? "🤖 Auto-DJ" : item.addedByNickname}
-                          </p>
-                          {item.dedication && (
-                            <p className="mt-0.5 truncate text-[11px] text-pink-300">
-                              💌 &ldquo;{item.dedication}&rdquo;
-                            </p>
-                          )}
                         </div>
-                        <div className="flex shrink-0 items-center gap-1">
+                        <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-zinc-800/70 pt-2 sm:gap-1 sm:border-t-0 sm:pt-0">
                           {votingMode === "TOKENS" ? (
                             <>
                               <span className="min-w-[2ch] text-center font-mono text-xs font-semibold text-amber-300">
@@ -1426,7 +1440,7 @@ export default function RoomPage() {
                               <button
                                 onClick={() => handleVote(item.id, 1)}
                                 disabled={snapshot.self.tokensRemaining < 1}
-                                className="rounded-lg bg-zinc-800 px-1.5 py-1 text-xs font-semibold text-zinc-200 transition hover:bg-violet-600 hover:text-white disabled:opacity-40"
+                                className="rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-violet-600 hover:text-white disabled:opacity-40 sm:px-1.5 sm:py-1"
                                 title="Spend 1 Vibe Token (+1)"
                               >
                                 +1
@@ -1434,7 +1448,7 @@ export default function RoomPage() {
                               <button
                                 onClick={() => handleVote(item.id, 3)}
                                 disabled={snapshot.self.tokensRemaining < 3}
-                                className="flex items-center gap-0.5 rounded-lg bg-amber-500/20 px-1.5 py-1 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/40 transition hover:bg-amber-500 hover:text-zinc-950 disabled:opacity-40"
+                                className="flex items-center gap-0.5 rounded-lg bg-amber-500/20 px-2.5 py-1.5 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/40 transition hover:bg-amber-500 hover:text-zinc-950 disabled:opacity-40 sm:px-1.5 sm:py-1"
                                 title="Super-Boost: Spend 3 Vibe Tokens (+3)"
                               >
                                 <Zap className="h-3 w-3" /> +3
@@ -1444,51 +1458,51 @@ export default function RoomPage() {
                             <>
                               <button
                                 onClick={() => handleVote(item.id, 1)}
-                                className={`rounded-lg p-1.5 transition ${
+                                className={`rounded-lg p-2 transition sm:p-1.5 ${
                                   myVote === 1
                                     ? "bg-emerald-500/20 text-emerald-400"
                                     : "bg-zinc-800 text-zinc-400 hover:text-white"
                                 }`}
                                 title="Upvote"
                               >
-                                <ArrowUp className="h-3.5 w-3.5" />
+                                <ArrowUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                               </button>
-                              <span className="min-w-[2ch] text-center font-mono text-xs font-semibold">
+                              <span className="min-w-[2.5ch] text-center font-mono text-xs font-semibold">
                                 {item.netVotes}
                               </span>
                               <button
                                 onClick={() => handleVote(item.id, -1)}
-                                className={`rounded-lg p-1.5 transition ${
+                                className={`rounded-lg p-2 transition sm:p-1.5 ${
                                   myVote === -1
                                     ? "bg-rose-500/20 text-rose-400"
                                     : "bg-zinc-800 text-zinc-400 hover:text-white"
                                 }`}
                                 title="Downvote"
                               >
-                                <ArrowDown className="h-3.5 w-3.5" />
+                                <ArrowDown className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                               </button>
                             </>
                           )}
                           {isModerator && (
                             <button
                               onClick={() => handlePin(item.id)}
-                              className={`rounded-lg p-1.5 transition ${
+                              className={`rounded-lg p-2 transition sm:p-1.5 ${
                                 item.isPinned
                                   ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40"
                                   : "text-zinc-500 hover:bg-zinc-800 hover:text-sky-300"
                               }`}
                               title={item.isPinned ? "Unpin song" : "Pin to #2 (Up Next)"}
                             >
-                              <Pin className="h-3.5 w-3.5" />
+                              <Pin className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                             </button>
                           )}
                           {(isModerator || item.addedByParticipantId === snapshot.self.id) && (
                             <button
                               onClick={() => handleRemove(item.id)}
-                              className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-rose-400"
+                              className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-800 hover:text-rose-400 sm:p-1.5"
                               title="Remove"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                             </button>
                           )}
                         </div>
