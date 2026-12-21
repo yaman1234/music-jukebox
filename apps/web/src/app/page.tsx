@@ -187,6 +187,12 @@ export default function HomePage() {
         // Ignore if server is unavailable
       });
 
+    const savedGlobalNick = localStorage.getItem("vq_global_nick");
+    if (savedGlobalNick) {
+      setHostNickname(savedGlobalNick);
+      setGuestNickname(savedGlobalNick);
+    }
+
     const saved = getRecentRooms();
     setRecentRooms(saved);
 
@@ -251,6 +257,7 @@ export default function HomePage() {
       };
       localStorage.setItem(`vq_token_${data.room.code}`, data.hostToken);
       localStorage.setItem(`vq_nick_${data.room.code}`, data.host.nickname);
+      localStorage.setItem("vq_global_nick", data.host.nickname);
       saveRecentRoom({ code: data.room.code, name: data.room.name, role: "ADMIN" });
       router.push(`/room/${data.room.code}`);
     } catch (err) {
@@ -269,6 +276,7 @@ export default function HomePage() {
     }
     if (guestNickname.trim()) {
       localStorage.setItem(`vq_nick_${code}`, guestNickname.trim());
+      localStorage.setItem("vq_global_nick", guestNickname.trim());
     }
     router.push(`/room/${code}`);
   }

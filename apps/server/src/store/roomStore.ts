@@ -28,6 +28,8 @@ import { fetchSkipSegments } from "../services/sponsorblock.js";
 import type { PostgresPersistence } from "../db/postgres.js";
 
 const HOST_RECONNECT_GRACE_MS = 5 * 60 * 1000; // 5 minutes
+const EMPTY_ROOM_CLEANUP_MS = 15 * 60 * 1000; // 15 minutes
+const NEW_ROOM_VISIBILITY_GRACE_MS = 60 * 1000; // 60 seconds for initial host socket connect
 
 function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
@@ -49,6 +51,7 @@ interface InternalRoomState {
   skipVotes: Map<string, "skip" | "keep">;
   hostGraceEndsAtMs?: number;
   hostDisconnectTimer?: NodeJS.Timeout;
+  emptySinceMs?: number;
   autoDjInFlight?: boolean;
 }
 
@@ -114,6 +117,7 @@ export class RoomStore {
           offsetSec: 0,
         },
         skipVotes: new Map(),
+        emptySinceMs: Date.now(),
       });
     }
     return hydrated.length;
@@ -230,12 +234,54 @@ export class RoomStore {
     nickname: string,
     existingToken?: string,
     passcode?: string
-  ): { state: InternalRoomState; participant: Participant; guestToken: string } | { error: string } {
+  ):
+    | {
+        state: InternalRoomState;
+        participant: Participant;
+        guestToken: string;
+        autoClaimedHost?: boolean;
+      }
+    | { error: string } {
     const state = this.getRoom(code);
     if (!state) return { error: "Room not found" };
     if (state.room.status === "ENDED") return { error: "This room has already ended" };
 
     const cleanNick = nickname.trim().slice(0, 32);
+    const othersOnlineBeforeJoin = [...state.participants.values()].filter(
+      (p) => p.isConnected
+    ).length;
+
+    const maybeAutoClaimHost = (participant: Participant, tokenHash: string): boolean => {
+      if (participant.role === "ADMIN" || participant.nickname === "TV Display") return false;
+      const currentHost = state.participants.get(state.room.hostParticipantId);
+      if (currentHost?.isConnected) return false;
+
+      const roomAgeMs = Date.now() - new Date(state.room.createdAt).getTime();
+      const graceExpired =
+        !state.hostDisconnectTimer &&
+        (!state.hostGraceEndsAtMs || Date.now() >= state.hostGraceEndsAtMs);
+      const isAbandoned =
+        (othersOnlineBeforeJoin === 0 && (roomAgeMs > 30_000 || Boolean(state.hostGraceEndsAtMs))) ||
+        graceExpired;
+
+      if (!isAbandoned) return false;
+
+      if (currentHost) {
+        currentHost.role = "CO_HOST";
+        const oldHash = state.participantIdToTokenHash.get(currentHost.id);
+        if (oldHash) this.db?.saveParticipant(currentHost, oldHash);
+      }
+      participant.role = "ADMIN";
+      state.room.hostParticipantId = participant.id;
+      state.hostGraceEndsAtMs = undefined;
+      if (state.hostDisconnectTimer) {
+        clearTimeout(state.hostDisconnectTimer);
+        state.hostDisconnectTimer = undefined;
+      }
+      this.db?.saveParticipant(participant, tokenHash);
+      this.db?.saveRoom(state.room, state.passcodeHash);
+      return true;
+    };
 
     if (existingToken) {
       const existingHash = hashToken(existingToken);
@@ -244,14 +290,16 @@ export class RoomStore {
         const existing = state.participants.get(existingId);
         if (existing) {
           existing.isConnected = true;
+          state.emptySinceMs = undefined;
           if (cleanNick) existing.nickname = cleanNick;
           if (existing.role === "ADMIN" && state.hostDisconnectTimer) {
             clearTimeout(state.hostDisconnectTimer);
             state.hostDisconnectTimer = undefined;
             state.hostGraceEndsAtMs = undefined;
           }
+          const autoClaimedHost = maybeAutoClaimHost(existing, existingHash);
           this.db?.saveParticipant(existing, existingHash);
-          return { state, participant: existing, guestToken: existingToken };
+          return { state, participant: existing, guestToken: existingToken, autoClaimedHost };
         }
       }
     }
@@ -283,8 +331,11 @@ export class RoomStore {
     state.participants.set(id, participant);
     state.guestTokenToParticipantId.set(guestTokenHash, id);
     state.participantIdToTokenHash.set(id, guestTokenHash);
+    state.emptySinceMs = undefined;
+
+    const autoClaimedHost = maybeAutoClaimHost(participant, guestTokenHash);
     this.db?.saveParticipant(participant, guestTokenHash);
-    return { state, participant, guestToken };
+    return { state, participant, guestToken, autoClaimedHost };
   }
 
   setDisconnected(
@@ -323,7 +374,47 @@ export class RoomStore {
       }, HOST_RECONNECT_GRACE_MS);
     }
 
+    const remainingOnline = [...state.participants.values()].filter((x) => x.isConnected).length;
+    if (remainingOnline === 0) {
+      state.emptySinceMs = Date.now();
+    }
+
     return { state, isHost, graceEndsAtMs, playbackPaused };
+  }
+
+  cleanupAbandonedRooms(maxEmptyMs = EMPTY_ROOM_CLEANUP_MS): string[] {
+    const now = Date.now();
+    const endedCodes: string[] = [];
+
+    for (const [code, state] of this.rooms.entries()) {
+      if (state.room.status !== "ACTIVE") continue;
+      const onlineCount = [...state.participants.values()].filter((p) => p.isConnected).length;
+      if (onlineCount > 0) {
+        state.emptySinceMs = undefined;
+        continue;
+      }
+
+      const emptySince = state.emptySinceMs ?? new Date(state.room.createdAt).getTime();
+      if (now - emptySince >= maxEmptyMs) {
+        if (state.hostDisconnectTimer) {
+          clearTimeout(state.hostDisconnectTimer);
+          state.hostDisconnectTimer = undefined;
+        }
+        if (state.playback.nowPlaying) {
+          state.playback.nowPlaying.status = "PLAYED";
+          this.db?.saveQueueItem(state.playback.nowPlaying);
+          state.history.push(state.playback.nowPlaying);
+          state.playback.nowPlaying = null;
+          state.playback.isPlaying = false;
+        }
+        state.room.status = "ENDED";
+        state.room.endedAt = new Date(now).toISOString();
+        this.db?.saveRoom(state.room, state.passcodeHash);
+        endedCodes.push(code);
+      }
+    }
+
+    return endedCodes;
   }
 
   async addSong(
@@ -1072,11 +1163,14 @@ export class RoomStore {
     let activeRooms = 0;
     let onlineListeners = 0;
     let memorySongsPlayed = 0;
+    const now = Date.now();
     for (const state of this.rooms.values()) {
       if (state.room.status === "ACTIVE") {
-        activeRooms++;
-        for (const p of state.participants.values()) {
-          if (p.isConnected) onlineListeners++;
+        const roomOnline = [...state.participants.values()].filter((p) => p.isConnected).length;
+        const isFresh = now - new Date(state.room.createdAt).getTime() < NEW_ROOM_VISIBILITY_GRACE_MS;
+        if (roomOnline > 0 || isFresh) {
+          activeRooms++;
+          onlineListeners += roomOnline;
         }
       }
       const playedInHistory = state.history.filter(
@@ -1115,9 +1209,12 @@ export class RoomStore {
       createdAt: string;
     }> = [];
 
+    const now = Date.now();
     for (const state of this.rooms.values()) {
       if (state.room.status !== "ACTIVE") continue;
       const onlineCount = [...state.participants.values()].filter((p) => p.isConnected).length;
+      const isFresh = now - new Date(state.room.createdAt).getTime() < NEW_ROOM_VISIBILITY_GRACE_MS;
+      if (onlineCount === 0 && !isFresh) continue;
       active.push({
         code: state.room.code,
         name: state.room.name,

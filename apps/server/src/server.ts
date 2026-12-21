@@ -190,7 +190,12 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       io.to(code).emit("room:participants", {
         participants: [...res.state.participants.values()],
       });
-      if (res.participant.role === "ADMIN") {
+      if (res.autoClaimedHost) {
+        io.to(code).emit("room:host_status", {
+          hostConnected: true,
+          transferredToNickname: res.participant.nickname,
+        });
+      } else if (res.participant.role === "ADMIN") {
         io.to(code).emit("room:host_status", { hostConnected: true });
       }
     });
@@ -481,8 +486,18 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
   }, 3 * 60 * 1000);
   refillInterval.unref();
 
+  // Auto-end rooms that have had 0 connected users for > 15 minutes
+  const cleanupInterval = setInterval(() => {
+    const ended = store.cleanupAbandonedRooms();
+    if (ended.length > 0) {
+      app.log.info(`Auto-ended ${ended.length} abandoned room(s): ${ended.join(", ")}`);
+    }
+  }, 5 * 60 * 1000);
+  cleanupInterval.unref();
+
   const close = async () => {
     clearInterval(refillInterval);
+    clearInterval(cleanupInterval);
     io.close();
     await app.close();
   };

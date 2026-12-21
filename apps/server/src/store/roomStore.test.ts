@@ -297,4 +297,29 @@ describe("RoomStore core logic", () => {
     expect(t2!.newHost.id).toBe(g1.participant.id);
     expect(t2!.state.room.hostParticipantId).toBe(g1.participant.id);
   });
+
+  it("auto-claims Host when joining an abandoned room and auto-ends empty rooms after timeout", () => {
+    const { room, host, hostToken } = store.createRoom("Ghost Room", "OldHost");
+    store.joinRoom(room.code, "OldHost", hostToken);
+
+    // Host disconnects -> room has 0 connected users
+    store.setDisconnected(room.code, host.id);
+
+    // New user joins abandoned room -> automatically promoted to Host (ADMIN)
+    const newcomer = store.joinRoom(room.code, "NewDJ");
+    expect("error" in newcomer).toBe(false);
+    if (!("error" in newcomer)) {
+      expect(newcomer.autoClaimedHost).toBe(true);
+      expect(newcomer.participant.role).toBe("ADMIN");
+      expect(newcomer.state.room.hostParticipantId).toBe(newcomer.participant.id);
+      expect(newcomer.state.participants.get(host.id)?.role).toBe("CO_HOST");
+
+      // NewDJ disconnects -> cleanupAbandonedRooms(0) marks room as ENDED
+      store.setDisconnected(room.code, newcomer.participant.id);
+      const ended = store.cleanupAbandonedRooms(0);
+      expect(ended).toContain(room.code);
+      expect(store.getRoom(room.code)?.room.status).toBe("ENDED");
+      expect(store.listActiveRooms().some((r) => r.code === room.code)).toBe(false);
+    }
+  });
 });

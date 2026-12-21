@@ -122,6 +122,7 @@ export default function RoomPage() {
             }
             localStorage.setItem(`vq_token_${roomCode}`, res.data.guestToken);
             localStorage.setItem(`vq_nick_${roomCode}`, res.data.snapshot.self.nickname);
+            localStorage.setItem("vq_global_nick", res.data.snapshot.self.nickname);
             saveRecentRoom({
               code: roomCode,
               name: res.data.snapshot.room.name,
@@ -230,7 +231,8 @@ export default function RoomPage() {
   useEffect(() => {
     if (!roomCode) return;
     const savedToken = localStorage.getItem(`vq_token_${roomCode}`) ?? undefined;
-    const savedNick = localStorage.getItem(`vq_nick_${roomCode}`);
+    const savedNick =
+      localStorage.getItem(`vq_nick_${roomCode}`) ?? localStorage.getItem("vq_global_nick");
 
     if (!savedToken && !savedNick) {
       setNeedsNickname(true);
@@ -290,12 +292,17 @@ export default function RoomPage() {
     e.preventDefault();
     const nick = nicknameInput.trim() || "Guest";
     localStorage.setItem(`vq_nick_${roomCode}`, nick);
+    localStorage.setItem("vq_global_nick", nick);
     connectAndJoin(nick, undefined, passcodeInput.trim() || undefined);
   }
 
   function handleJoinWithPasscode(e: React.FormEvent) {
     e.preventDefault();
-    const nick = localStorage.getItem(`vq_nick_${roomCode}`) || nicknameInput.trim() || "Guest";
+    const nick =
+      localStorage.getItem(`vq_nick_${roomCode}`) ||
+      localStorage.getItem("vq_global_nick") ||
+      nicknameInput.trim() ||
+      "Guest";
     connectAndJoin(nick, undefined, passcodeInput.trim());
   }
 
