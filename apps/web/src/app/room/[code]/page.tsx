@@ -6,6 +6,7 @@ import Link from "next/link";
 import { io, type Socket } from "socket.io-client";
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Bot,
   Check,
@@ -546,25 +547,35 @@ export default function RoomPage() {
   return (
     <main className="mx-auto max-w-7xl px-4 py-6 lg:px-8">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-4">
-        <div>
-          <h1 className="text-2xl font-bold">{snapshot.room.name}</h1>
-          <p className="text-sm text-zinc-400">
-            Room Code: <span className="font-mono font-semibold text-violet-400">{roomCode}</span> ·{" "}
-            {snapshot.self.role === "ADMIN"
-              ? "Host"
-              : snapshot.self.role === "CO_HOST"
-                ? "Co-Host"
-                : "Guest"}{" "}
-            ({snapshot.self.nickname}) ·{" "}
-            <span className="text-zinc-300">
-              {playbackMode === "SYNCED" ? "Synced Mode" : "Host Speaker"}
-            </span>
-            {snapshot.room.hasPasscode && (
-              <span className="ml-1.5 inline-flex items-center gap-0.5 text-xs text-amber-400">
-                · <KeyRound className="h-3 w-3" /> Private
+        <div className="flex items-start gap-3">
+          <Link
+            href="/"
+            className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-zinc-300 ring-1 ring-zinc-800 transition hover:bg-zinc-800 hover:text-white"
+            title="Back to Home"
+            aria-label="Back to Home"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+          <div>
+            <h1 className="text-2xl font-bold">{snapshot.room.name}</h1>
+            <p className="text-sm text-zinc-400">
+              Room Code: <span className="font-mono font-semibold text-violet-400">{roomCode}</span> ·{" "}
+              {snapshot.self.role === "ADMIN"
+                ? "Host"
+                : snapshot.self.role === "CO_HOST"
+                  ? "Co-Host"
+                  : "Guest"}{" "}
+              ({snapshot.self.nickname}) ·{" "}
+              <span className="text-zinc-300">
+                {playbackMode === "SYNCED" ? "Synced Mode" : "Host Speaker"}
               </span>
-            )}
-          </p>
+              {snapshot.room.hasPasscode && (
+                <span className="ml-1.5 inline-flex items-center gap-0.5 text-xs text-amber-400">
+                  · <KeyRound className="h-3 w-3" /> Private
+                </span>
+              )}
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {votingMode === "TOKENS" && (

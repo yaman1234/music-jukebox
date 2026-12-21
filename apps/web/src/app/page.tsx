@@ -5,8 +5,12 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   Activity,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Disc3,
+  ExternalLink,
+  Flame,
   Headphones,
   History,
   KeyRound,
@@ -43,6 +47,39 @@ interface GlobalStats {
   totalRooms: number;
   songsPlayed: number;
   availablePlaylists: number;
+}
+
+interface ActiveRoomSummary {
+  code: string;
+  name: string;
+  hasPasscode: boolean;
+  playbackMode: "HOST_ONLY" | "SYNCED";
+  votingMode: "CLASSIC" | "TOKENS";
+  onlineCount: number;
+  queueLength: number;
+  nowPlayingTitle: string | null;
+  createdAt: string;
+}
+
+interface RecentSongItem {
+  youtubeVideoId: string;
+  title: string;
+  channelName: string;
+  thumbnailUrl: string;
+  netVotes: number;
+  addedByNickname: string;
+  roomCode: string;
+  roomName: string;
+  playedAt: string;
+}
+
+interface FavoriteSongItem {
+  youtubeVideoId: string;
+  title: string;
+  channelName: string;
+  thumbnailUrl: string;
+  totalVotes: number;
+  playCount: number;
 }
 
 const HOW_IT_WORKS_STEPS = [
@@ -99,6 +136,32 @@ export default function HomePage() {
     songsPlayed: 0,
     availablePlaylists: MOOD_PRESETS.length,
   });
+  const [showActiveRooms, setShowActiveRooms] = useState(false);
+  const [activeRoomsList, setActiveRoomsList] = useState<ActiveRoomSummary[]>([]);
+  const [loadingActiveRooms, setLoadingActiveRooms] = useState(false);
+  const [songsTab, setSongsTab] = useState<"recent" | "favorites">("recent");
+  const [recentSongs, setRecentSongs] = useState<RecentSongItem[]>([]);
+  const [favoriteSongs, setFavoriteSongs] = useState<FavoriteSongItem[]>([]);
+
+  async function handleToggleActiveRooms() {
+    const nextOpen = !showActiveRooms;
+    setShowActiveRooms(nextOpen);
+    if (!nextOpen) return;
+    setLoadingActiveRooms(true);
+    try {
+      const res = await fetch(`${SERVER_URL}/api/rooms`);
+      if (res.ok) {
+        const data = (await res.json()) as { rooms: ActiveRoomSummary[] };
+        const rooms = data.rooms ?? [];
+        setActiveRoomsList(rooms);
+        setStats((prev) => ({ ...prev, activeRooms: rooms.length }));
+      }
+    } catch {
+      // Ignore fetch errors
+    } finally {
+      setLoadingActiveRooms(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -110,6 +173,18 @@ export default function HomePage() {
       })
       .catch(() => {
         // Keep default stats if server is starting up
+      });
+
+    fetch(`${SERVER_URL}/api/songs/highlights`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { recent?: RecentSongItem[]; favorites?: FavoriteSongItem[] } | null) => {
+        if (!cancelled && data) {
+          setRecentSongs(data.recent ?? []);
+          setFavoriteSongs(data.favorites ?? []);
+        }
+      })
+      .catch(() => {
+        // Ignore if server is unavailable
       });
 
     const saved = getRecentRooms();
@@ -221,14 +296,32 @@ export default function HomePage() {
       </div>
 
       {/* Live App Stats */}
-      <section className="mb-8 grid w-full max-w-3xl grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 text-center">
+      <section
+        className={`${showActiveRooms ? "mb-4" : "mb-8"} grid w-full max-w-3xl grid-cols-2 gap-3 sm:grid-cols-4`}
+      >
+        <button
+          type="button"
+          onClick={handleToggleActiveRooms}
+          className={`rounded-2xl border p-4 text-center transition ${
+            showActiveRooms
+              ? "border-emerald-500/60 bg-emerald-500/10 ring-1 ring-emerald-500/30"
+              : "border-zinc-800 bg-zinc-900/60 hover:border-emerald-500/40 hover:bg-zinc-900"
+          }`}
+          title="Click to view all active rooms"
+        >
           <div className="mx-auto mb-1.5 flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
             <Activity className="h-4 w-4" />
           </div>
           <p className="font-mono text-2xl font-bold text-white">{stats.activeRooms}</p>
-          <p className="text-xs text-zinc-400">Active Rooms</p>
-        </div>
+          <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-zinc-400">
+            <span>Active Rooms</span>
+            {showActiveRooms ? (
+              <ChevronUp className="h-3.5 w-3.5 text-emerald-400" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+            )}
+          </p>
+        </button>
 
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 text-center">
           <div className="mx-auto mb-1.5 flex h-8 w-8 items-center justify-center rounded-lg bg-violet-500/15 text-violet-400">
@@ -254,6 +347,64 @@ export default function HomePage() {
           <p className="text-xs text-zinc-400">Listeners Online</p>
         </div>
       </section>
+
+      {/* Expandable Active Rooms List */}
+      {showActiveRooms && (
+        <section className="mb-8 w-full max-w-3xl rounded-2xl border border-emerald-500/30 bg-zinc-900/80 p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              <Activity className="h-3.5 w-3.5" /> Live Active Rooms ({activeRoomsList.length})
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowActiveRooms(false)}
+              className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              aria-label="Close active rooms"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {loadingActiveRooms ? (
+            <p className="py-4 text-center text-xs text-zinc-400">Loading active rooms...</p>
+          ) : activeRoomsList.length === 0 ? (
+            <p className="py-4 text-center text-xs text-zinc-500">
+              No active rooms right now — create one below to get the party started!
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {activeRoomsList.map((r) => (
+                <li
+                  key={r.code}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-sm font-semibold text-zinc-100">{r.name}</p>
+                      <span className="font-mono text-xs text-violet-400">{r.code}</span>
+                      {r.hasPasscode && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                          <KeyRound className="h-2.5 w-2.5" /> Private
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-zinc-400">
+                      {r.onlineCount} online · {r.queueLength} queued
+                      {r.nowPlayingTitle ? ` · Playing: ${r.nowPlayingTitle}` : ""}
+                    </p>
+                  </div>
+                  <Link
+                    href={`/room/${r.code}`}
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                  >
+                    Join
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {error && (
         <div className="mb-6 w-full max-w-3xl rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
@@ -441,6 +592,115 @@ export default function HomePage() {
               );
             })}
           </ul>
+        </section>
+      )}
+
+      {/* Recent Songs Played & Favourite Songs Tabs */}
+      {(recentSongs.length > 0 || favoriteSongs.length > 0) && (
+        <section className="mt-10 w-full max-w-3xl rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              Community Tracks
+            </h2>
+            <div className="flex rounded-xl bg-zinc-950 p-1 ring-1 ring-zinc-800">
+              <button
+                type="button"
+                onClick={() => setSongsTab("recent")}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  songsTab === "recent"
+                    ? "bg-violet-600 text-white"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" /> Recent Songs ({recentSongs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSongsTab("favorites")}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  songsTab === "favorites"
+                    ? "bg-amber-500 text-zinc-950"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5" /> Favourite Songs ({favoriteSongs.length})
+              </button>
+            </div>
+          </div>
+
+          {songsTab === "recent" ? (
+            <ul className="grid gap-2.5 sm:grid-cols-2">
+              {recentSongs.map((song, idx) => (
+                <li
+                  key={`${song.youtubeVideoId}-${song.playedAt}-${idx}`}
+                  className="flex items-center gap-3 rounded-xl border border-zinc-800/90 bg-zinc-950/60 p-2.5"
+                >
+                  <img
+                    src={song.thumbnailUrl}
+                    alt={song.title}
+                    className="h-12 w-20 shrink-0 rounded-lg object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <a
+                      href={`https://www.youtube.com/watch?v=${song.youtubeVideoId}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 truncate text-sm font-medium text-zinc-100 hover:text-violet-400"
+                    >
+                      <span className="truncate">{song.title}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+                    </a>
+                    <p className="truncate text-xs text-zinc-400">
+                      {song.channelName} · {song.addedByNickname}
+                    </p>
+                    <p className="mt-0.5 truncate text-[11px] text-zinc-500">
+                      in{" "}
+                      <Link
+                        href={`/room/${song.roomCode}/wrapped`}
+                        className="text-violet-400 hover:underline"
+                      >
+                        {song.roomName}
+                      </Link>
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul className="grid gap-2.5 sm:grid-cols-2">
+              {favoriteSongs.map((song, idx) => (
+                <li
+                  key={song.youtubeVideoId}
+                  className="flex items-center gap-3 rounded-xl border border-zinc-800/90 bg-zinc-950/60 p-2.5"
+                >
+                  <span className="w-5 shrink-0 text-center font-mono text-xs font-bold text-amber-400">
+                    #{idx + 1}
+                  </span>
+                  <img
+                    src={song.thumbnailUrl}
+                    alt={song.title}
+                    className="h-12 w-20 shrink-0 rounded-lg object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <a
+                      href={`https://www.youtube.com/watch?v=${song.youtubeVideoId}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 truncate text-sm font-medium text-zinc-100 hover:text-violet-400"
+                    >
+                      <span className="truncate">{song.title}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+                    </a>
+                    <p className="truncate text-xs text-zinc-400">{song.channelName}</p>
+                    <p className="mt-0.5 text-[11px] text-amber-300">
+                      {song.totalVotes} {Math.abs(song.totalVotes) === 1 ? "vote" : "votes"} ·{" "}
+                      {song.playCount} {song.playCount === 1 ? "play" : "plays"}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 

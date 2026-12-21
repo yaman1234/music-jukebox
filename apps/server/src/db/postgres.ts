@@ -331,4 +331,81 @@ export class PostgresPersistence {
       return null;
     }
   }
+
+  async getSongHighlights(limit = 12): Promise<{
+    recent: Array<{
+      youtubeVideoId: string;
+      title: string;
+      channelName: string;
+      thumbnailUrl: string;
+      netVotes: number;
+      addedByNickname: string;
+      roomCode: string;
+      roomName: string;
+      playedAt: string;
+    }>;
+    favorites: Array<{
+      youtubeVideoId: string;
+      title: string;
+      channelName: string;
+      thumbnailUrl: string;
+      totalVotes: number;
+      playCount: number;
+    }>;
+  } | null> {
+    if (!this.pool || !this.enabled) return null;
+    try {
+      const [recentRes, favRes] = await Promise.all([
+        this.pool.query(
+          `SELECT q.youtube_video_id, q.title, q.channel_name, q.thumbnail_url,
+                  q.net_votes, q.added_by_nickname, r.code AS room_code, r.name AS room_name,
+                  COALESCE(q.played_at, q.added_at) AS played_at
+           FROM queue_items q
+           JOIN rooms r ON r.id = q.room_id
+           WHERE q.status IN ('PLAYING', 'PLAYED', 'SKIPPED')
+           ORDER BY COALESCE(q.played_at, q.added_at) DESC
+           LIMIT $1`,
+          [limit]
+        ),
+        this.pool.query(
+          `SELECT q.youtube_video_id,
+                  MAX(q.title) AS title,
+                  MAX(q.channel_name) AS channel_name,
+                  MAX(q.thumbnail_url) AS thumbnail_url,
+                  SUM(q.net_votes)::int AS total_votes,
+                  COUNT(*)::int AS play_count
+           FROM queue_items q
+           WHERE q.status IN ('PLAYING', 'PLAYED', 'SKIPPED')
+           GROUP BY q.youtube_video_id
+           ORDER BY SUM(q.net_votes) DESC, COUNT(*) DESC
+           LIMIT $1`,
+          [limit]
+        ),
+      ]);
+
+      return {
+        recent: recentRes.rows.map((r) => ({
+          youtubeVideoId: String(r.youtube_video_id),
+          title: String(r.title),
+          channelName: String(r.channel_name),
+          thumbnailUrl: String(r.thumbnail_url),
+          netVotes: Number(r.net_votes ?? 0),
+          addedByNickname: String(r.added_by_nickname),
+          roomCode: String(r.room_code),
+          roomName: String(r.room_name),
+          playedAt: new Date(String(r.played_at)).toISOString(),
+        })),
+        favorites: favRes.rows.map((r) => ({
+          youtubeVideoId: String(r.youtube_video_id),
+          title: String(r.title),
+          channelName: String(r.channel_name),
+          thumbnailUrl: String(r.thumbnail_url),
+          totalVotes: Number(r.total_votes ?? 0),
+          playCount: Number(r.play_count ?? 0),
+        })),
+      };
+    } catch {
+      return null;
+    }
+  }
 }

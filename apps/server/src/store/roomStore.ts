@@ -1092,6 +1092,140 @@ export class RoomStore {
     };
   }
 
+  listActiveRooms(): Array<{
+    code: string;
+    name: string;
+    hasPasscode: boolean;
+    playbackMode: PlaybackMode;
+    votingMode: VotingMode;
+    onlineCount: number;
+    queueLength: number;
+    nowPlayingTitle: string | null;
+    createdAt: string;
+  }> {
+    const active: Array<{
+      code: string;
+      name: string;
+      hasPasscode: boolean;
+      playbackMode: PlaybackMode;
+      votingMode: VotingMode;
+      onlineCount: number;
+      queueLength: number;
+      nowPlayingTitle: string | null;
+      createdAt: string;
+    }> = [];
+
+    for (const state of this.rooms.values()) {
+      if (state.room.status !== "ACTIVE") continue;
+      const onlineCount = [...state.participants.values()].filter((p) => p.isConnected).length;
+      active.push({
+        code: state.room.code,
+        name: state.room.name,
+        hasPasscode: state.room.hasPasscode,
+        playbackMode: state.room.playbackMode,
+        votingMode: state.room.votingMode,
+        onlineCount,
+        queueLength: state.queue.length,
+        nowPlayingTitle: state.playback.nowPlaying?.title ?? null,
+        createdAt: state.room.createdAt,
+      });
+    }
+
+    return active.sort((a, b) => b.onlineCount - a.onlineCount || b.createdAt.localeCompare(a.createdAt));
+  }
+
+  getSongHighlightsInMemory(limit = 12): {
+    recent: Array<{
+      youtubeVideoId: string;
+      title: string;
+      channelName: string;
+      thumbnailUrl: string;
+      netVotes: number;
+      addedByNickname: string;
+      roomCode: string;
+      roomName: string;
+      playedAt: string;
+    }>;
+    favorites: Array<{
+      youtubeVideoId: string;
+      title: string;
+      channelName: string;
+      thumbnailUrl: string;
+      totalVotes: number;
+      playCount: number;
+    }>;
+  } {
+    const allPlayed: Array<{ item: QueueItem; roomCode: string; roomName: string }> = [];
+    for (const state of this.rooms.values()) {
+      for (const item of state.history) {
+        if (item.status === "PLAYED" || item.status === "SKIPPED") {
+          allPlayed.push({ item, roomCode: state.room.code, roomName: state.room.name });
+        }
+      }
+      if (state.playback.nowPlaying) {
+        allPlayed.push({
+          item: state.playback.nowPlaying,
+          roomCode: state.room.code,
+          roomName: state.room.name,
+        });
+      }
+    }
+
+    const recent = [...allPlayed]
+      .sort((a, b) => {
+        const ta = new Date(a.item.playedAt ?? a.item.addedAt).getTime();
+        const tb = new Date(b.item.playedAt ?? b.item.addedAt).getTime();
+        return tb - ta;
+      })
+      .slice(0, limit)
+      .map(({ item, roomCode, roomName }) => ({
+        youtubeVideoId: item.youtubeVideoId,
+        title: item.title,
+        channelName: item.channelName,
+        thumbnailUrl: item.thumbnailUrl,
+        netVotes: item.netVotes,
+        addedByNickname: item.addedByNickname,
+        roomCode,
+        roomName,
+        playedAt: item.playedAt ?? item.addedAt,
+      }));
+
+    const byVideo = new Map<
+      string,
+      {
+        youtubeVideoId: string;
+        title: string;
+        channelName: string;
+        thumbnailUrl: string;
+        totalVotes: number;
+        playCount: number;
+      }
+    >();
+
+    for (const { item } of allPlayed) {
+      const existing = byVideo.get(item.youtubeVideoId);
+      if (existing) {
+        existing.totalVotes += item.netVotes;
+        existing.playCount += 1;
+      } else {
+        byVideo.set(item.youtubeVideoId, {
+          youtubeVideoId: item.youtubeVideoId,
+          title: item.title,
+          channelName: item.channelName,
+          thumbnailUrl: item.thumbnailUrl,
+          totalVotes: item.netVotes,
+          playCount: 1,
+        });
+      }
+    }
+
+    const favorites = [...byVideo.values()]
+      .sort((a, b) => b.totalVotes - a.totalVotes || b.playCount - a.playCount)
+      .slice(0, limit);
+
+    return { recent, favorites };
+  }
+
   getSkipState(state: InternalRoomState): SkipVoteState {
     let skipCount = 0;
     let keepCount = 0;

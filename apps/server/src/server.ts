@@ -73,6 +73,16 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
     };
   });
 
+  app.get("/api/rooms", async () => ({
+    rooms: store.listActiveRooms(),
+  }));
+
+  app.get("/api/songs/highlights", async () => {
+    const fromDb = await db.getSongHighlights(12);
+    if (fromDb) return fromDb;
+    return store.getSongHighlightsInMemory(12);
+  });
+
   app.post<{
     Body: { roomName?: string; hostNickname?: string; passcode?: string; moodPresetId?: string };
   }>("/api/rooms", async (req, reply) => {
