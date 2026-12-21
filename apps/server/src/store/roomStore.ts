@@ -883,6 +883,46 @@ export class RoomStore {
     return { state };
   }
 
+  autoTransferHost(code: string): { state: InternalRoomState; newHost: Participant } | null {
+    const state = this.getRoom(code);
+    if (!state || state.room.status !== "ACTIVE") return null;
+
+    const currentHost = state.participants.get(state.room.hostParticipantId);
+    if (currentHost?.isConnected) return null;
+
+    const connectedOthers = [...state.participants.values()]
+      .filter((p) => p.isConnected && p.id !== state.room.hostParticipantId)
+      .sort((a, b) => new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime());
+
+    if (connectedOthers.length === 0) return null;
+
+    const nonTv = connectedOthers.filter((p) => p.nickname !== "TV Display");
+    const pool = nonTv.length > 0 ? nonTv : connectedOthers;
+
+    const candidate = pool.find((p) => p.role === "CO_HOST") ?? pool[0];
+    if (!candidate) return null;
+
+    if (currentHost) {
+      currentHost.role = "CO_HOST";
+      const oldHash = state.participantIdToTokenHash.get(currentHost.id);
+      if (oldHash) this.db?.saveParticipant(currentHost, oldHash);
+    }
+
+    candidate.role = "ADMIN";
+    state.room.hostParticipantId = candidate.id;
+    state.hostGraceEndsAtMs = undefined;
+    if (state.hostDisconnectTimer) {
+      clearTimeout(state.hostDisconnectTimer);
+      state.hostDisconnectTimer = undefined;
+    }
+
+    const newHash = state.participantIdToTokenHash.get(candidate.id);
+    if (newHash) this.db?.saveParticipant(candidate, newHash);
+    this.db?.saveRoom(state.room, state.passcodeHash);
+
+    return { state, newHost: candidate };
+  }
+
   updateSettings(
     code: string,
     participantId: string,

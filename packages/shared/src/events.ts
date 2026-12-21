@@ -100,7 +100,11 @@ export interface ClientToServerEvents {
 
 export interface ServerToClientEvents {
   "room:participants": (payload: { participants: Participant[] }) => void;
-  "room:host_status": (payload: { hostConnected: boolean; graceEndsAtMs?: number }) => void;
+  "room:host_status": (payload: {
+    hostConnected: boolean;
+    graceEndsAtMs?: number;
+    transferredToNickname?: string;
+  }) => void;
   "room:settings_updated": (payload: {
     playbackMode: PlaybackMode;
     votingMode: VotingMode;

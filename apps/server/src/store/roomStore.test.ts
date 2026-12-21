@@ -271,4 +271,30 @@ describe("RoomStore core logic", () => {
     expect(lines[0]).toEqual({ timeSec: 12.5, text: "Is this the real life?" });
     expect(lines[1]).toEqual({ timeSec: 16, text: "Is this just fantasy?" });
   });
+
+  it("auto-transfers Host after disconnect timeout, prioritizing connected Co-Host then earliest Guest", () => {
+    const { room, host, hostToken } = store.createRoom("Auto Transfer", "OriginalHost");
+    store.joinRoom(room.code, "OriginalHost", hostToken);
+    const g1 = store.joinRoom(room.code, "GuestOne");
+    const g2 = store.joinRoom(room.code, "GuestTwo");
+    if ("error" in g1 || "error" in g2) throw new Error("Join failed");
+
+    // Promote GuestTwo to CO_HOST
+    store.setParticipantRole(room.code, host.id, g2.participant.id, "promote_cohost");
+
+    // Host disconnects -> autoTransferHost should pick GuestTwo (CO_HOST) over GuestOne
+    store.setDisconnected(room.code, host.id);
+    const t1 = store.autoTransferHost(room.code);
+    expect(t1).not.toBeNull();
+    expect(t1!.newHost.id).toBe(g2.participant.id);
+    expect(t1!.state.room.hostParticipantId).toBe(g2.participant.id);
+    expect(t1!.state.participants.get(host.id)?.role).toBe("CO_HOST");
+
+    // Now GuestTwo disconnects -> no other CO_HOST is connected, so GuestOne (earliest Guest) becomes Host
+    store.setDisconnected(room.code, g2.participant.id);
+    const t2 = store.autoTransferHost(room.code);
+    expect(t2).not.toBeNull();
+    expect(t2!.newHost.id).toBe(g1.participant.id);
+    expect(t2!.state.room.hostParticipantId).toBe(g1.participant.id);
+  });
 });

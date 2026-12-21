@@ -176,8 +176,13 @@ export default function RoomPage() {
         });
       });
 
-      socket.on("room:host_status", ({ hostConnected: connected }) => {
+      socket.on("room:host_status", ({ hostConnected: connected, transferredToNickname }) => {
         setHostConnected(connected);
+        if (transferredToNickname) {
+          showTransientNotice(
+            `👑 Host timed out — ${transferredToNickname} has been automatically promoted to Host!`
+          );
+        }
       });
 
       socket.on("room:settings_updated", ({ playbackMode, votingMode, settings }) => {

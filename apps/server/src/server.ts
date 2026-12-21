@@ -428,7 +428,18 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       if (activeRoomCode && activeParticipantId) {
         const code = activeRoomCode;
         const result = store.setDisconnected(code, activeParticipantId, () => {
-          io.to(code).emit("room:host_status", { hostConnected: false });
+          const transferred = store.autoTransferHost(code);
+          if (transferred) {
+            io.to(code).emit("room:participants", {
+              participants: [...transferred.state.participants.values()],
+            });
+            io.to(code).emit("room:host_status", {
+              hostConnected: true,
+              transferredToNickname: transferred.newHost.nickname,
+            });
+          } else {
+            io.to(code).emit("room:host_status", { hostConnected: false });
+          }
         });
         if (result) {
           io.to(code).emit("room:participants", {
