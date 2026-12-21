@@ -63,6 +63,7 @@ const DEFAULT_SETTINGS: RoomSettings = {
   sponsorBlockEnabled: true,
   autoDjEnabled: false,
   mysteryMode: false,
+  keepActive: false,
 };
 
 function generateRoomCode(): string {
@@ -388,6 +389,7 @@ export class RoomStore {
 
     for (const [code, state] of this.rooms.entries()) {
       if (state.room.status !== "ACTIVE") continue;
+      if (state.room.settings.keepActive) continue;
       const onlineCount = [...state.participants.values()].filter((p) => p.isConnected).length;
       if (onlineCount > 0) {
         state.emptySinceMs = undefined;
@@ -1168,7 +1170,7 @@ export class RoomStore {
       if (state.room.status === "ACTIVE") {
         const roomOnline = [...state.participants.values()].filter((p) => p.isConnected).length;
         const isFresh = now - new Date(state.room.createdAt).getTime() < NEW_ROOM_VISIBILITY_GRACE_MS;
-        if (roomOnline > 0 || isFresh) {
+        if (roomOnline > 0 || isFresh || state.room.settings.keepActive) {
           activeRooms++;
           onlineListeners += roomOnline;
         }
@@ -1190,6 +1192,7 @@ export class RoomStore {
     code: string;
     name: string;
     hasPasscode: boolean;
+    keepActive: boolean;
     playbackMode: PlaybackMode;
     votingMode: VotingMode;
     onlineCount: number;
@@ -1201,6 +1204,7 @@ export class RoomStore {
       code: string;
       name: string;
       hasPasscode: boolean;
+      keepActive: boolean;
       playbackMode: PlaybackMode;
       votingMode: VotingMode;
       onlineCount: number;
@@ -1214,11 +1218,12 @@ export class RoomStore {
       if (state.room.status !== "ACTIVE") continue;
       const onlineCount = [...state.participants.values()].filter((p) => p.isConnected).length;
       const isFresh = now - new Date(state.room.createdAt).getTime() < NEW_ROOM_VISIBILITY_GRACE_MS;
-      if (onlineCount === 0 && !isFresh) continue;
+      if (onlineCount === 0 && !isFresh && !state.room.settings.keepActive) continue;
       active.push({
         code: state.room.code,
         name: state.room.name,
         hasPasscode: state.room.hasPasscode,
+        keepActive: state.room.settings.keepActive,
         playbackMode: state.room.playbackMode,
         votingMode: state.room.votingMode,
         onlineCount,

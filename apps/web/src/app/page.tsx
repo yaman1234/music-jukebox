@@ -53,6 +53,7 @@ interface ActiveRoomSummary {
   code: string;
   name: string;
   hasPasscode: boolean;
+  keepActive?: boolean;
   playbackMode: "HOST_ONLY" | "SYNCED";
   votingMode: "CLASSIC" | "TOKENS";
   onlineCount: number;
@@ -393,6 +394,11 @@ export default function HomePage() {
                       {r.hasPasscode && (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                           <KeyRound className="h-2.5 w-2.5" /> Private
+                        </span>
+                      )}
+                      {r.keepActive && (
+                        <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                          Always On
                         </span>
                       )}
                     </div>

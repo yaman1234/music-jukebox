@@ -21,6 +21,7 @@ import {
   MessageSquareHeart,
   Mic2,
   Pause,
+  Pin,
   Play,
   Power,
   QrCode,
@@ -820,6 +821,32 @@ export default function RoomPage() {
               }`}
             >
               {settings.mysteryMode ? "Enabled" : "Disabled"}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <Pin className="h-3.5 w-3.5 text-sky-400" /> Keep Active
+              </p>
+              <p className="text-xs text-zinc-500">
+                Keep this room active indefinitely until someone manually ends it (disables 15m idle cleanup).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateSettings({
+                  settings: { keepActive: !settings.keepActive },
+                })
+              }
+              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                settings.keepActive
+                  ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40"
+                  : "bg-zinc-800 text-zinc-400"
+              }`}
+            >
+              {settings.keepActive ? "Yes" : "No"}
             </button>
           </div>
 

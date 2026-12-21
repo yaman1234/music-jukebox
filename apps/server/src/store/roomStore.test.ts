@@ -321,5 +321,15 @@ describe("RoomStore core logic", () => {
       expect(store.getRoom(room.code)?.room.status).toBe("ENDED");
       expect(store.listActiveRooms().some((r) => r.code === room.code)).toBe(false);
     }
+
+    // Room with keepActive: true stays ACTIVE and visible even with 0 connected users
+    const pinned = store.createRoom("Office Radio", "OfficeHost");
+    expect(pinned.room.settings.keepActive).toBe(false);
+    store.joinRoom(pinned.room.code, "OfficeHost", pinned.hostToken);
+    store.updateSettings(pinned.room.code, pinned.host.id, { settings: { keepActive: true } });
+    store.setDisconnected(pinned.room.code, pinned.host.id);
+    expect(store.cleanupAbandonedRooms(0)).not.toContain(pinned.room.code);
+    expect(store.getRoom(pinned.room.code)?.room.status).toBe("ACTIVE");
+    expect(store.listActiveRooms().some((r) => r.code === pinned.room.code)).toBe(true);
   });
 });

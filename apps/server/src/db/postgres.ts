@@ -162,6 +162,7 @@ export class PostgresPersistence {
         sponsorBlockEnabled: rawSettings.sponsorBlockEnabled ?? true,
         autoDjEnabled: rawSettings.autoDjEnabled ?? false,
         mysteryMode: rawSettings.mysteryMode ?? false,
+        keepActive: rawSettings.keepActive ?? false,
       },
       hasPasscode: Boolean(passcodeHash),
       status: r.status as RoomStatus,

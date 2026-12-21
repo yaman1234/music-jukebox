@@ -12,6 +12,7 @@ export interface RoomSettings {
   sponsorBlockEnabled: boolean;
   autoDjEnabled: boolean;
   mysteryMode: boolean;
+  keepActive: boolean;
 }
 
 export interface Room {
