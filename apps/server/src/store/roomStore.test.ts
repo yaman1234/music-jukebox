@@ -363,4 +363,41 @@ describe("RoomStore core logic", () => {
     const rejoin = store.joinRoom(room.code, "Troll", trollJoin.guestToken);
     expect("error" in rejoin).toBe(true);
   });
+
+  it("supports room chat messages, Host drag-and-drop queue reordering, and smoothFadeEnabled setting", async () => {
+    const { room, host, hostToken } = store.createRoom("DJ Lounge", "Host");
+    expect(room.settings.smoothFadeEnabled).toBe(false);
+    store.joinRoom(room.code, "Host", hostToken);
+    const guestJoin = store.joinRoom(room.code, "Alice");
+    if ("error" in guestJoin) throw new Error(guestJoin.error);
+    const alice = guestJoin.participant;
+
+    await store.addSong(room.code, host.id, "SONG0000001"); // Now Playing
+    const s2 = await store.addSong(room.code, host.id, "SONG0000002");
+    const s3 = await store.addSong(room.code, host.id, "SONG0000003");
+    if ("error" in s2 || "error" in s3) throw new Error("Add failed");
+
+    // Non-moderator cannot reorder queue
+    expect("error" in store.reorderQueue(room.code, alice.id, [s3.item.id, s2.item.id])).toBe(true);
+    // Host reorders [s3, s2]
+    const reordered = store.reorderQueue(room.code, host.id, [s3.item.id, s2.item.id]);
+    expect("error" in reordered).toBe(false);
+    if (!("error" in reordered)) {
+      expect(reordered.state.queue.map((q) => q.id)).toEqual([s3.item.id, s2.item.id]);
+    }
+
+    // Chat messages attach current trackTitle and reject empty strings
+    expect("error" in store.addChatMessage(room.code, alice.id, "   ")).toBe(true);
+    const chat = store.addChatMessage(room.code, alice.id, "This track is fire!");
+    expect("error" in chat).toBe(false);
+    if (!("error" in chat)) {
+      expect(chat.message.text).toBe("This track is fire!");
+      expect(chat.message.nickname).toBe("Alice");
+      expect(chat.message.trackTitle).toContain("SONG0000001");
+    }
+
+    // Smooth fade setting toggles cleanly
+    store.updateSettings(room.code, host.id, { settings: { smoothFadeEnabled: true } });
+    expect(store.getRoom(room.code)?.room.settings.smoothFadeEnabled).toBe(true);
+  });
 });

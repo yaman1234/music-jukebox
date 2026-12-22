@@ -7,6 +7,7 @@ import {
   getYouTubeThumbnail,
   MOOD_PRESETS,
   sortQueue,
+  type ChatMessage,
   type Participant,
   type PlaybackMode,
   type PlaybackState,
@@ -48,6 +49,7 @@ interface InternalRoomState {
   bannedTokenHashes: Set<string>;
   queue: QueueItem[];
   history: QueueItem[];
+  chatMessages: ChatMessage[];
   playback: PlaybackState;
   skipVotes: Map<string, "skip" | "keep">;
   hostGraceEndsAtMs?: number;
@@ -65,6 +67,7 @@ const DEFAULT_SETTINGS: RoomSettings = {
   autoDjEnabled: false,
   mysteryMode: false,
   keepActive: false,
+  smoothFadeEnabled: false,
 };
 
 function generateRoomCode(): string {
@@ -113,6 +116,7 @@ export class RoomStore {
         bannedTokenHashes: new Set(),
         queue: queuedItems,
         history: historyItems,
+        chatMessages: [],
         playback: {
           nowPlaying: playingItem,
           isPlaying: false,
@@ -177,6 +181,7 @@ export class RoomStore {
       bannedTokenHashes: new Set(),
       queue: [],
       history: [],
+      chatMessages: [],
       playback: {
         nowPlaying: null,
         isPlaying: false,
@@ -673,7 +678,7 @@ export class RoomStore {
     code: string,
     participantId: string,
     queueItemId: string
-  ): { state: InternalRoomState } | { error: string } {
+  ): { state: InternalRoomState; removedItem: QueueItem } | { error: string } {
     const state = this.getRoom(code);
     if (!state) return { error: "Room not found" };
     const participant = state.participants.get(participantId);
@@ -692,14 +697,14 @@ export class RoomStore {
     target.isPinned = false;
     state.history.push(target);
     this.db?.saveQueueItem(target);
-    return { state };
+    return { state, removedItem: target };
   }
 
   pinSong(
     code: string,
     participantId: string,
     queueItemId: string
-  ): { state: InternalRoomState } | { error: string } {
+  ): { state: InternalRoomState; item: QueueItem; pinned: boolean } | { error: string } {
     const state = this.getRoom(code);
     if (!state) return { error: "Room not found" };
     const participant = state.participants.get(participantId);
@@ -716,7 +721,93 @@ export class RoomStore {
     }
     target.isPinned = willPin;
     state.queue = sortQueue(state.queue);
+    return { state, item: target, pinned: willPin };
+  }
+
+  reorderQueue(
+    code: string,
+    participantId: string,
+    orderedItemIds: string[]
+  ): { state: InternalRoomState } | { error: string } {
+    const state = this.getRoom(code);
+    if (!state) return { error: "Room not found" };
+    const participant = state.participants.get(participantId);
+    if (!participant || !isModerator(participant)) {
+      return { error: "Only the host or co-host can reorder the queue" };
+    }
+
+    const byId = new Map(state.queue.map((item) => [item.id, item]));
+    const reordered: QueueItem[] = [];
+    const seen = new Set<string>();
+
+    for (const id of orderedItemIds) {
+      const item = byId.get(id);
+      if (item && !seen.has(id)) {
+        seen.add(id);
+        reordered.push(item);
+      }
+    }
+    for (const item of state.queue) {
+      if (!seen.has(item.id)) {
+        reordered.push(item);
+      }
+    }
+
+    state.queue = reordered;
     return { state };
+  }
+
+  addChatMessage(
+    code: string,
+    participantId: string,
+    text: string
+  ): { state: InternalRoomState; message: ChatMessage } | { error: string } {
+    const state = this.getRoom(code);
+    if (!state) return { error: "Room not found" };
+    const participant = state.participants.get(participantId);
+    if (!participant) return { error: "Participant not in room" };
+
+    const cleaned = text.trim().slice(0, 280);
+    if (!cleaned) return { error: "Message cannot be empty" };
+
+    const message: ChatMessage = {
+      id: crypto.randomUUID(),
+      participantId: participant.id,
+      nickname: participant.nickname,
+      role: participant.role,
+      text: cleaned,
+      trackTitle: state.playback.nowPlaying?.title,
+      createdAt: new Date().toISOString(),
+    };
+
+    state.chatMessages.push(message);
+    if (state.chatMessages.length > 100) {
+      state.chatMessages.splice(0, state.chatMessages.length - 100);
+    }
+
+    return { state, message };
+  }
+
+  addSystemMessage(code: string, text: string): ChatMessage | null {
+    const state = this.getRoom(code);
+    if (!state) return null;
+
+    const message: ChatMessage = {
+      id: crypto.randomUUID(),
+      participantId: "system",
+      nickname: "System",
+      role: "GUEST",
+      text: text.trim().slice(0, 280),
+      isSystem: true,
+      createdAt: new Date().toISOString(),
+    };
+
+    state.chatMessages.push(message);
+    if (state.chatMessages.length > 100) {
+      state.chatMessages.splice(0, state.chatMessages.length - 100);
+    }
+
+    return message;
   }
 
   advanceToNext(code: string, reason: "PLAYED" | "SKIPPED"): {
@@ -1438,6 +1529,7 @@ export class RoomStore {
       playback: this.getClientPlayback(state),
       queue: this.getClientQueue(state),
       history: this.getClientHistory(state),
+      chatMessages: state.chatMessages,
       skipState: this.getSkipState(state),
       serverNowMs: Date.now(),
     };

@@ -1,4 +1,5 @@
 import type {
+  ChatMessage,
   Participant,
   PlaybackMode,
   PlaybackState,
@@ -66,6 +67,16 @@ export interface PinSongPayload {
   queueItemId: string;
 }
 
+export interface ReorderQueuePayload {
+  roomCode: string;
+  orderedItemIds: string[];
+}
+
+export interface ChatSendPayload {
+  roomCode: string;
+  text: string;
+}
+
 export interface KickParticipantPayload {
   roomCode: string;
   targetParticipantId: string;
@@ -101,6 +112,8 @@ export interface ClientToServerEvents {
   "queue:vote": (payload: VoteSongPayload, ack: (res: ActionAck) => void) => void;
   "queue:remove": (payload: RemoveSongPayload, ack: (res: ActionAck) => void) => void;
   "queue:pin": (payload: PinSongPayload, ack: (res: ActionAck) => void) => void;
+  "queue:reorder": (payload: ReorderQueuePayload, ack: (res: ActionAck) => void) => void;
+  "chat:send": (payload: ChatSendPayload, ack: (res: ActionAck) => void) => void;
   "playback:control": (payload: PlaybackControlPayload, ack: (res: ActionAck) => void) => void;
   "playback:skip_vote": (payload: SkipVotePayload, ack: (res: ActionAck) => void) => void;
   "room:update_settings": (payload: UpdateSettingsPayload, ack: (res: ActionAck) => void) => void;
@@ -126,6 +139,7 @@ export interface ServerToClientEvents {
   "playback:updated": (payload: { playback: PlaybackState; serverNowMs: number }) => void;
   "skip:updated": (payload: { skipState: SkipVoteState }) => void;
   "reaction:received": (payload: { emoji: string; nickname: string; id: string }) => void;
+  "chat:message": (payload: { message: ChatMessage }) => void;
   "room:mystery_reveal": (payload: { trackTitle: string; addedByNickname: string; bonusKarma: number }) => void;
   "room:kicked": (payload: { reason: string }) => void;
   "room:ended": (payload: { wrapped: WrappedSummary }) => void;

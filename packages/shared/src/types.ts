@@ -13,6 +13,7 @@ export interface RoomSettings {
   autoDjEnabled: boolean;
   mysteryMode: boolean;
   keepActive: boolean;
+  smoothFadeEnabled: boolean;
 }
 
 export interface Room {
@@ -83,6 +84,17 @@ export interface SkipVoteState {
   requiredNetSkips: number;
 }
 
+export interface ChatMessage {
+  id: string;
+  participantId: string;
+  nickname: string;
+  role: ParticipantRole;
+  text: string;
+  trackTitle?: string;
+  isSystem?: boolean;
+  createdAt: string;
+}
+
 export interface RoomSnapshot {
   room: Room;
   self: Participant;
@@ -90,6 +102,7 @@ export interface RoomSnapshot {
   playback: PlaybackState;
   queue: QueueItem[];
   history: QueueItem[];
+  chatMessages: ChatMessage[];
   skipState: SkipVoteState;
   serverNowMs: number;
 }
