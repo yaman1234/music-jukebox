@@ -158,25 +158,21 @@ export function AddSongPanel({
 
   if (lockedForGuest) {
     return (
-      <div className="mb-6 flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-        <Lock className="h-4 w-4 shrink-0" />
+      <div className="mb-3 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+        <Lock className="h-3.5 w-3.5 shrink-0" />
         <span>The host has locked the queue. You can still vote on upcoming songs!</span>
       </div>
     );
   }
 
   return (
-    <div ref={containerRef} className="relative mb-4">
-      <form onSubmit={handleSubmit} className="flex gap-2">
+    <div ref={containerRef} className="relative mb-2.5 sm:mb-3">
+      <form onSubmit={handleSubmit} className="flex gap-1.5 sm:gap-2">
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
           <input
             type="text"
-            placeholder={
-              isAdmin
-                ? "Search YouTube, paste a video URL, or paste a playlist URL..."
-                : "Search YouTube or paste a YouTube URL / video ID..."
-            }
+            placeholder="Search or paste YouTube URL"
             value={input}
             onFocus={() => setDropdownOpen(true)}
             onChange={(e) => {
@@ -184,7 +180,7 @@ export function AddSongPanel({
               setDropdownOpen(true);
             }}
             disabled={disabled}
-            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 py-2.5 pl-10 pr-9 text-sm outline-none focus:border-violet-500 disabled:opacity-50"
+            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 py-2 pl-9 pr-8 text-sm outline-none focus:border-violet-500 disabled:opacity-50"
           />
           {input && (
             <button
@@ -205,7 +201,7 @@ export function AddSongPanel({
           type="button"
           onClick={() => setShowDedication((s) => !s)}
           disabled={disabled}
-          className={`flex items-center gap-1 rounded-xl px-3 py-2.5 text-xs font-medium ring-1 transition ${
+          className={`flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium ring-1 transition ${
             showDedication || dedication.trim()
               ? "bg-pink-500/20 text-pink-300 ring-pink-500/40"
               : "bg-zinc-900 text-zinc-400 ring-zinc-700 hover:text-white"
@@ -217,7 +213,7 @@ export function AddSongPanel({
         <button
           type="submit"
           disabled={disabled || adding || (!detectedVideoId && !detectedPlaylistId && results.length === 0)}
-          className="flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
         >
           {adding ? (
             <Loader2 className="h-4 w-4 animate-spin" />

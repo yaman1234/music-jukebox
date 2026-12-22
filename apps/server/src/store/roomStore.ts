@@ -974,9 +974,14 @@ export class RoomStore {
     return { state, mysteryReveal, needsAutoDj };
   }
 
-  async fillWithAutoDj(code: string): Promise<{ added: QueueItem[]; startedPlaying: boolean; state: InternalRoomState } | null> {
+  async fillWithAutoDj(
+    code: string,
+    options?: { force?: boolean }
+  ): Promise<{ added: QueueItem[]; startedPlaying: boolean; state: InternalRoomState } | null> {
     const state = this.getRoom(code);
-    if (!state || state.room.status !== "ACTIVE" || !state.room.settings.autoDjEnabled) return null;
+    const force = Boolean(options?.force);
+    if (!state || state.room.status !== "ACTIVE") return null;
+    if (!force && !state.room.settings.autoDjEnabled) return null;
     if (state.queue.length > 0 || state.autoDjInFlight) return null;
 
     state.autoDjInFlight = true;
@@ -1000,7 +1005,7 @@ export class RoomStore {
       // Auto-DJ may have been disabled, or a guest may have added a song meanwhile)
       if (
         state.room.status !== "ACTIVE" ||
-        !state.room.settings.autoDjEnabled ||
+        (!force && !state.room.settings.autoDjEnabled) ||
         state.queue.length > 0
       ) {
         return null;
@@ -1056,6 +1061,97 @@ export class RoomStore {
     } finally {
       state.autoDjInFlight = false;
     }
+  }
+
+  requeueHistory(
+    code: string,
+    participantId: string
+  ):
+    | { state: InternalRoomState; addedCount: number; skippedCount: number; startedPlaying: boolean }
+    | { error: string } {
+    const state = this.getRoom(code);
+    if (!state) return { error: "Room not found" };
+    if (state.room.status === "ENDED") return { error: "Room has ended" };
+
+    const participant = state.participants.get(participantId);
+    if (!participant) return { error: "Participant not found in room" };
+
+    const mod = isModerator(participant);
+    if (state.room.settings.queueLocked && !mod) {
+      return { error: "Queue is currently locked by the host" };
+    }
+
+    if (state.history.length === 0) {
+      return { error: "No songs in history to re-queue" };
+    }
+
+    const activeVideoIds = new Set<string>(state.queue.map((q) => q.youtubeVideoId));
+    if (state.playback.nowPlaying) {
+      activeVideoIds.add(state.playback.nowPlaying.youtubeVideoId);
+    }
+
+    const maxPerUser = state.room.settings.maxSongsPerUser;
+    let userQueuedCount = state.queue.filter((q) => q.addedByParticipantId === participantId).length;
+
+    let addedCount = 0;
+    let skippedCount = 0;
+    let startedPlaying = false;
+    const baseTime = Date.now();
+
+    for (const histItem of state.history) {
+      if (activeVideoIds.has(histItem.youtubeVideoId)) {
+        skippedCount++;
+        continue;
+      }
+      if (!mod && maxPerUser > 0 && userQueuedCount >= maxPerUser) {
+        skippedCount++;
+        continue;
+      }
+
+      activeVideoIds.add(histItem.youtubeVideoId);
+      const item: QueueItem = {
+        id: crypto.randomUUID(),
+        roomId: state.room.id,
+        youtubeVideoId: histItem.youtubeVideoId,
+        title: histItem.title,
+        channelName: histItem.channelName,
+        thumbnailUrl: histItem.thumbnailUrl,
+        durationSec: histItem.durationSec,
+        skipSegments: histItem.skipSegments ?? [],
+        addedByParticipantId: participant.id,
+        addedByNickname: participant.nickname,
+        status: "QUEUED",
+        netVotes: 0,
+        votesByParticipant: {},
+        addedAt: new Date(baseTime + addedCount).toISOString(),
+      };
+
+      if (!state.playback.nowPlaying) {
+        item.status = "PLAYING";
+        item.playedAt = new Date().toISOString();
+        state.playback = {
+          nowPlaying: item,
+          isPlaying: true,
+          startedAtServerMs: Date.now(),
+          offsetSec: 0,
+        };
+        state.skipVotes.clear();
+        startedPlaying = true;
+      } else {
+        state.queue.push(item);
+        userQueuedCount++;
+      }
+
+      this.db?.saveQueueItem(item);
+      addedCount++;
+    }
+
+    if (addedCount === 0) {
+      return { error: "All songs from history are already in the queue or playing" };
+    }
+
+    state.queue = sortQueue(state.queue);
+    return { state, addedCount, skippedCount, startedPlaying };
   }
 
   controlPlayback(

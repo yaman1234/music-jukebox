@@ -113,6 +113,14 @@ export interface ClientToServerEvents {
   "queue:remove": (payload: RemoveSongPayload, ack: (res: ActionAck) => void) => void;
   "queue:pin": (payload: PinSongPayload, ack: (res: ActionAck) => void) => void;
   "queue:reorder": (payload: ReorderQueuePayload, ack: (res: ActionAck) => void) => void;
+  "queue:trigger_autodj": (
+    payload: { roomCode: string },
+    ack: (res: ActionAck<{ addedCount: number }>) => void
+  ) => void;
+  "queue:requeue_history": (
+    payload: { roomCode: string },
+    ack: (res: ActionAck<{ addedCount: number; skippedCount: number }>) => void
+  ) => void;
   "chat:send": (payload: ChatSendPayload, ack: (res: ActionAck) => void) => void;
   "playback:control": (payload: PlaybackControlPayload, ack: (res: ActionAck) => void) => void;
   "playback:skip_vote": (payload: SkipVotePayload, ack: (res: ActionAck) => void) => void;

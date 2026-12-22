@@ -20,6 +20,8 @@ import {
   Headphones,
   History,
   KeyRound,
+  ListPlus,
+  Loader2,
   Lock,
   MessageCircle,
   MessageSquareHeart,
@@ -90,6 +92,8 @@ export default function RoomPage() {
   const [voteToast, setVoteToast] = useState<string | null>(null);
   const voteToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [adding, setAdding] = useState(false);
+  const [triggeringAutoDj, setTriggeringAutoDj] = useState(false);
+  const [requeuingHistory, setRequeuingHistory] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -543,6 +547,36 @@ export default function RoomPage() {
     });
   }
 
+  function handleTriggerAutoDj() {
+    if (!socketRef.current || triggeringAutoDj) return;
+    setTriggeringAutoDj(true);
+    setStatusError(null);
+    socketRef.current.emit("queue:trigger_autodj", { roomCode }, (res) => {
+      setTriggeringAutoDj(false);
+      if (!res.ok) {
+        setStatusError(res.error ?? "Could not trigger Auto-DJ");
+      } else if (res.data) {
+        showTransientNotice(`🤖 Auto-DJ queued ${res.data.addedCount} tracks!`);
+      }
+    });
+  }
+
+  function handleRequeueHistory() {
+    if (!socketRef.current || requeuingHistory) return;
+    setRequeuingHistory(true);
+    setStatusError(null);
+    socketRef.current.emit("queue:requeue_history", { roomCode }, (res) => {
+      setRequeuingHistory(false);
+      if (!res.ok) {
+        setStatusError(res.error ?? "Could not re-queue history");
+      } else if (res.data) {
+        const skippedNote =
+          res.data.skippedCount > 0 ? ` (${res.data.skippedCount} already active/skipped)` : "";
+        showTransientNotice(`🔁 Added ${res.data.addedCount} songs from history${skippedNote}.`);
+      }
+    });
+  }
+
   function handleUpdateSettings(updates: {
     playbackMode?: PlaybackMode;
     votingMode?: VotingMode;
@@ -699,8 +733,8 @@ export default function RoomPage() {
     .slice(0, 3);
 
   return (
-    <main className="mx-auto max-w-7xl px-3 py-3 sm:px-4 sm:py-6 lg:px-8">
-      <header className="mb-4 flex flex-col gap-2.5 border-b border-zinc-800 pb-3 sm:mb-6 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4 sm:pb-4">
+    <main className="mx-auto max-w-7xl px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6">
+      <header className="mb-3 flex flex-col gap-2 border-b border-zinc-800 pb-2.5 sm:mb-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pb-3">
         <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start sm:gap-3">
           <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
             <Link
@@ -1402,12 +1436,12 @@ export default function RoomPage() {
       )}
 
       {/* Two-Column Room Layout: Video + Controls on Left, Up Next / Lyrics on Right */}
-      <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,1fr)]">
+      <div className="grid items-start gap-3.5 sm:gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,1fr)]">
         {/* Left Column: Now Playing + Leaderboard */}
         <div className="min-w-0">
           {/* Now Playing */}
-          <section className="mb-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3 sm:mb-6 sm:p-5">
-            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 sm:mb-3">
+          <section className="mb-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-2.5 sm:mb-3 sm:p-3.5">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-violet-400">
                   Now Playing
@@ -1511,7 +1545,7 @@ export default function RoomPage() {
             </div>
             {nowPlaying ? (
               <>
-                <div className="flex flex-col gap-3 sm:gap-4">
+                <div className="flex flex-col gap-2.5 sm:gap-3">
                   {isAdmin || playbackMode === "SYNCED" ? (
                     <YouTubePlayer
                       key={isAdmin ? "host" : "synced_guest"}
@@ -1549,10 +1583,10 @@ export default function RoomPage() {
                     />
                   )}
                   <div className="min-w-0">
-                    <h2 className="break-words text-base font-semibold leading-snug sm:text-xl">
+                    <h2 className="break-words text-sm font-semibold leading-snug sm:text-lg">
                       {nowPlaying.title}
                     </h2>
-                    <p className="mt-0.5 break-words text-xs text-zinc-400 sm:text-sm">
+                    <p className="mt-0.5 break-words text-xs text-zinc-400">
                       {nowPlaying.channelName} ·{" "}
                       <span className="text-zinc-500">
                         {nowPlaying.isAutoDj
@@ -1562,17 +1596,17 @@ export default function RoomPage() {
                     </p>
 
                     {nowPlaying.dedication && (
-                      <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-pink-500/15 px-3 py-1 text-xs font-medium text-pink-200 ring-1 ring-pink-500/30">
-                        <MessageSquareHeart className="h-3.5 w-3.5 shrink-0" />
+                      <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-pink-500/15 px-2.5 py-0.5 text-[11px] font-medium text-pink-200 ring-1 ring-pink-500/30">
+                        <MessageSquareHeart className="h-3 w-3 shrink-0" />
                         <span>&ldquo;{nowPlaying.dedication}&rdquo;</span>
                       </p>
                     )}
 
                     {durationSec > 0 && (
-                      <div className={`${hasLocalPlayer ? "hidden sm:block" : "block"} mt-3 sm:mt-4`}>
+                      <div className={`${hasLocalPlayer ? "hidden sm:block" : "block"} mt-2 sm:mt-2.5`}>
                         <div
                           onClick={handleSeekClick}
-                          className={`h-2 w-full overflow-hidden rounded-full bg-zinc-800 ${
+                          className={`h-1.5 w-full overflow-hidden rounded-full bg-zinc-800 ${
                             isModerator ? "cursor-pointer hover:bg-zinc-700" : ""
                           }`}
                           title={isModerator ? "Click to seek" : undefined}
@@ -1582,7 +1616,7 @@ export default function RoomPage() {
                             style={{ width: `${progressPct}%` }}
                           />
                         </div>
-                        <div className="mt-1 flex justify-between font-mono text-[11px] text-zinc-500">
+                        <div className="mt-1 flex justify-between font-mono text-[10px] text-zinc-500">
                           <span>{formatDuration(elapsedSec)}</span>
                           <span>{formatDuration(durationSec)}</span>
                         </div>
@@ -1593,7 +1627,7 @@ export default function RoomPage() {
                     <button
                       type="button"
                       onClick={() => setShowMobileExtras((v) => !v)}
-                      className="mt-2.5 flex w-full items-center justify-between rounded-xl border border-zinc-800/70 bg-zinc-950/50 px-3 py-1.5 text-xs font-medium text-zinc-400 sm:hidden"
+                      className="mt-2 flex w-full items-center justify-between rounded-xl border border-zinc-800/70 bg-zinc-950/50 px-3 py-1.5 text-xs font-medium text-zinc-400 sm:hidden"
                     >
                       <span className="flex items-center gap-1.5">
                         <Smile className="h-3.5 w-3.5 text-amber-400" />
@@ -1615,7 +1649,7 @@ export default function RoomPage() {
                     <div
                       className={`${
                         showMobileExtras ? "flex" : "hidden"
-                      } mt-2.5 flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-2.5 sm:mt-3 sm:flex sm:pt-3`}
+                      } mt-2 flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-2 sm:mt-2.5 sm:flex sm:pt-2.5`}
                     >
                       <ReactionBar onSend={handleSendReaction} />
                       <SkipTugOfWar
@@ -1840,18 +1874,34 @@ export default function RoomPage() {
               </form>
             </section>
           ) : rightTab === "history" ? (
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
-              <div className="mb-3 flex items-center justify-between">
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  Played, Skipped &amp; Removed ({snapshot.history?.length ?? 0})
+                  History ({snapshot.history?.length ?? 0})
                 </h2>
+                {snapshot.history && snapshot.history.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleRequeueHistory}
+                    disabled={requeuingHistory || (settings.queueLocked && !isModerator)}
+                    className="flex items-center gap-1.5 rounded-lg bg-violet-600/20 px-2.5 py-1 text-[11px] font-semibold text-violet-300 ring-1 ring-violet-500/40 transition hover:bg-violet-600 hover:text-white disabled:opacity-40"
+                    title="Add all songs from history back into the queue"
+                  >
+                    {requeuingHistory ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <ListPlus className="h-3.5 w-3.5" />
+                    )}
+                    <span>Add All</span>
+                  </button>
+                )}
               </div>
               {!snapshot.history || snapshot.history.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">
+                <div className="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-sm text-zinc-500">
                   No songs in history yet. Played, skipped, and removed tracks will appear here.
                 </div>
               ) : (
-                <ul className="max-h-[540px] space-y-2.5 overflow-y-auto pr-1">
+                <ul className="max-h-[calc(100vh-235px)] min-h-[260px] space-y-2 overflow-y-auto pr-1">
                   {snapshot.history.map((item) => {
                     const alreadyActive =
                       nowPlaying?.youtubeVideoId === item.youtubeVideoId ||
@@ -1935,18 +1985,34 @@ export default function RoomPage() {
               )}
             </section>
           ) : (
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
-              <div className="mb-3 flex items-center justify-between">
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Up Next ({snapshot.queue.length}) — Highest Vote Plays #2
                 </h2>
               </div>
               {snapshot.queue.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">
-                  Queue is empty. Add a track and vote it to the top!
+                <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-800 p-6 text-center text-sm text-zinc-500">
+                  <p>Queue is empty. Add a track or let Auto-DJ pick songs for you!</p>
+                  <button
+                    type="button"
+                    onClick={handleTriggerAutoDj}
+                    disabled={triggeringAutoDj || (settings.queueLocked && !isModerator)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600/20 px-3.5 py-2 text-xs font-semibold text-violet-300 ring-1 ring-violet-500/40 transition hover:bg-violet-600 hover:text-white disabled:opacity-40"
+                  >
+                    {triggeringAutoDj ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Finding tracks...
+                      </>
+                    ) : (
+                      <>
+                        <Bot className="h-3.5 w-3.5" /> Trigger Auto-DJ Filler
+                      </>
+                    )}
+                  </button>
                 </div>
               ) : (
-                <ul className="max-h-[580px] space-y-2.5 overflow-y-auto pr-1">
+                <ul className="max-h-[calc(100vh-235px)] min-h-[260px] space-y-2 overflow-y-auto pr-1">
                   {snapshot.queue.map((item, idx) => {
                     const myVote = item.votesByParticipant[snapshot.self.id] ?? 0;
                     return (

@@ -65,8 +65,11 @@ export async function getAutoDjRecommendations(params: {
 }): Promise<AutoDjCandidate[]> {
   const count = params.count ?? 2;
 
+  // Only exclude currently playing, queued, and the most recent 25 history tracks
+  // so long-running / daily-reused rooms never exhaust all recommendations
+  const recentHistory = params.history.slice(-25);
   const allKnown = [
-    ...params.history,
+    ...recentHistory,
     ...params.queue,
     ...(params.nowPlaying ? [params.nowPlaying] : []),
   ];
@@ -127,15 +130,24 @@ export async function getAutoDjRecommendations(params: {
     return true;
   };
 
-  // Build targeted discovery queries from our top seeds
+  // Build targeted discovery queries from our top seeds.
+  // Note: Searching "songs similar to <title>" on YouTube mostly returns re-uploads of <title>,
+  // so artist-based queries yield far better distinct songs.
   const queries: Array<{ query: string; seedTitle: string }> = [];
   if (seeds[0]) {
     const s0Title = cleanTrackQuery(seeds[0].title);
     const s0Artist = cleanChannelName(seeds[0].channelName);
-    queries.push({
-      query: `songs similar to ${s0Title}`,
-      seedTitle: s0Title,
-    });
+    if (s0Artist) {
+      queries.push({
+        query: `${s0Artist} official audio`,
+        seedTitle: s0Title,
+      });
+    } else {
+      queries.push({
+        query: `${s0Title} music`,
+        seedTitle: s0Title,
+      });
+    }
     if (seeds[1]) {
       const s1Title = cleanTrackQuery(seeds[1].title);
       const s1Artist = cleanChannelName(seeds[1].channelName);
@@ -148,7 +160,7 @@ export async function getAutoDjRecommendations(params: {
     }
     if (s0Artist) {
       queries.push({
-        query: `${s0Artist} official audio`,
+        query: `${s0Artist} popular songs`,
         seedTitle: s0Title,
       });
     }
@@ -189,6 +201,29 @@ export async function getAutoDjRecommendations(params: {
         },
         isLofiRoom
       );
+    }
+
+    // Last-resort safety net: if every preset track was recently played in this room,
+    // allow re-picking any preset track not currently playing or queued so Auto-DJ never stalls.
+    if (picks.length < count) {
+      const activeIds = new Set<string>([
+        ...params.queue.map((i) => i.youtubeVideoId),
+        ...(params.nowPlaying ? [params.nowPlaying.youtubeVideoId] : []),
+        ...picks.map((p) => p.videoId),
+      ]);
+      for (const track of presetTracks) {
+        if (picks.length >= count) break;
+        if (activeIds.has(track.youtubeVideoId)) continue;
+        activeIds.add(track.youtubeVideoId);
+        picks.push({
+          videoId: track.youtubeVideoId,
+          title: track.title,
+          channelName: track.channelName,
+          thumbnailUrl: getYouTubeThumbnail(track.youtubeVideoId),
+          durationSec: track.durationSec,
+          reason: "Auto-DJ · Crowd Pleaser Encore",
+        });
+      }
     }
   }
 

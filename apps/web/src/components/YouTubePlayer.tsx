@@ -596,12 +596,12 @@ export function YouTubePlayer({
   const isCollapsedAudio = mode === "synced_guest" && guestUnlocked && audioOnly;
 
   return (
-    <div className={`flex flex-col gap-2 ${fullWidth ? "w-full" : "sm:w-80"}`}>
+    <div className={`flex flex-col gap-1.5 ${fullWidth ? "w-full" : "sm:w-80"}`}>
       <div
         className={
           isCollapsedAudio
             ? "pointer-events-none h-px w-px overflow-hidden opacity-0"
-            : "relative aspect-video w-full overflow-hidden rounded-xl bg-black"
+            : "relative aspect-video w-full overflow-hidden rounded-xl bg-black lg:max-h-[48vh]"
         }
       >
         <div ref={containerRef} className="h-full w-full [&>iframe]:h-full [&>iframe]:w-full" />
@@ -621,7 +621,11 @@ export function YouTubePlayer({
       </div>
 
       {(wakeLockSupported || (mode === "synced_guest" && guestUnlocked)) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-2 text-xs">
+        <div
+          className={`${
+            mode === "host" ? "flex sm:hidden" : "flex"
+          } flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-1.5 text-xs`}
+        >
           <span className="flex items-center gap-1.5 text-emerald-300">
             <Headphones className="h-3.5 w-3.5" />
             {mode === "synced_guest"

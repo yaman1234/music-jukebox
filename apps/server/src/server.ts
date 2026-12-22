@@ -162,21 +162,26 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
   };
 
   const triggerAutoDj = (code: string) => {
-    void store.fillWithAutoDj(code).then((filled) => {
-      if (!filled) return;
-      io.to(code).emit("queue:updated", { queue: store.getClientQueue(filled.state) });
-      emitActivity(
-        code,
-        `🤖 Auto-DJ queued ${filled.added.length} related ${filled.added.length === 1 ? "track" : "tracks"}`
-      );
-      if (filled.startedPlaying) {
-        io.to(code).emit("playback:updated", {
-          playback: store.getClientPlayback(filled.state),
-          serverNowMs: Date.now(),
-        });
-        io.to(code).emit("skip:updated", { skipState: store.getSkipState(filled.state) });
-      }
-    });
+    void store
+      .fillWithAutoDj(code)
+      .then((filled) => {
+        if (!filled) return;
+        io.to(code).emit("queue:updated", { queue: store.getClientQueue(filled.state) });
+        emitActivity(
+          code,
+          `🤖 Auto-DJ queued ${filled.added.length} related ${filled.added.length === 1 ? "track" : "tracks"}`
+        );
+        if (filled.startedPlaying) {
+          io.to(code).emit("playback:updated", {
+            playback: store.getClientPlayback(filled.state),
+            serverNowMs: Date.now(),
+          });
+          io.to(code).emit("skip:updated", { skipState: store.getSkipState(filled.state) });
+        }
+      })
+      .catch((err) => {
+        app.log.error(err, `Auto-DJ failed for room ${code}`);
+      });
   };
 
   const participantSockets = new Map<string, string>();
@@ -255,6 +260,9 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
           serverNowMs: Date.now(),
         });
         io.to(code).emit("skip:updated", { skipState: store.getSkipState(res.state) });
+        if (res.state.room.settings.autoDjEnabled && res.state.queue.length === 0) {
+          triggerAutoDj(code);
+        }
       }
     });
 
@@ -280,6 +288,9 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
           serverNowMs: Date.now(),
         });
         io.to(code).emit("skip:updated", { skipState: store.getSkipState(res.state) });
+        if (res.state.room.settings.autoDjEnabled && res.state.queue.length === 0) {
+          triggerAutoDj(code);
+        }
       }
     });
 
@@ -323,6 +334,9 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       });
       const remover = res.state.participants.get(activeParticipantId)?.nickname ?? "Host";
       emitActivity(code, `🗑️ ${remover} removed "${res.removedItem.title}"`);
+      if (res.state.room.settings.autoDjEnabled && res.state.queue.length === 0) {
+        triggerAutoDj(code);
+      }
     });
 
     socket.on("queue:pin", ({ roomCode, queueItemId }, ack) => {
@@ -364,6 +378,77 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       io.to(code).emit("queue:updated", { queue: store.getClientQueue(res.state) });
       const mover = res.state.participants.get(activeParticipantId)?.nickname ?? "Host";
       emitActivity(code, `↕️ ${mover} reordered the Up Next queue`);
+    });
+
+    socket.on("queue:trigger_autodj", async ({ roomCode }, ack) => {
+      if (!activeParticipantId) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const code = roomCode.toUpperCase();
+      const state = store.getRoom(code);
+      if (!state) {
+        ack({ ok: false, error: "Room not found" });
+        return;
+      }
+      const participant = state.participants.get(activeParticipantId);
+      const isMod = participant?.role === "ADMIN" || participant?.role === "CO_HOST";
+      if (state.room.settings.queueLocked && !isMod) {
+        ack({ ok: false, error: "Queue is currently locked by the host" });
+        return;
+      }
+      if (state.queue.length > 0) {
+        ack({ ok: false, error: "Queue already has upcoming songs" });
+        return;
+      }
+
+      const filled = await store.fillWithAutoDj(code, { force: true });
+      if (!filled || filled.added.length === 0) {
+        ack({ ok: false, error: "Could not find Auto-DJ tracks right now" });
+        return;
+      }
+
+      ack({ ok: true, data: { addedCount: filled.added.length } });
+      io.to(code).emit("queue:updated", { queue: store.getClientQueue(filled.state) });
+      emitActivity(
+        code,
+        `🤖 Auto-DJ queued ${filled.added.length} related ${filled.added.length === 1 ? "track" : "tracks"}`
+      );
+      if (filled.startedPlaying) {
+        io.to(code).emit("playback:updated", {
+          playback: store.getClientPlayback(filled.state),
+          serverNowMs: Date.now(),
+        });
+        io.to(code).emit("skip:updated", { skipState: store.getSkipState(filled.state) });
+      }
+    });
+
+    socket.on("queue:requeue_history", ({ roomCode }, ack) => {
+      if (!activeParticipantId) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const code = roomCode.toUpperCase();
+      const res = store.requeueHistory(code, activeParticipantId);
+      if ("error" in res) {
+        ack({ ok: false, error: res.error });
+        return;
+      }
+
+      ack({ ok: true, data: { addedCount: res.addedCount, skippedCount: res.skippedCount } });
+      io.to(code).emit("queue:updated", { queue: store.getClientQueue(res.state) });
+      const actor = res.state.participants.get(activeParticipantId)?.nickname ?? "Guest";
+      emitActivity(
+        code,
+        `🔁 ${actor} re-queued ${res.addedCount} ${res.addedCount === 1 ? "song" : "songs"} from history`
+      );
+      if (res.startedPlaying) {
+        io.to(code).emit("playback:updated", {
+          playback: store.getClientPlayback(res.state),
+          serverNowMs: Date.now(),
+        });
+        io.to(code).emit("skip:updated", { skipState: store.getSkipState(res.state) });
+      }
     });
 
     socket.on("chat:send", ({ roomCode, text }, ack) => {
