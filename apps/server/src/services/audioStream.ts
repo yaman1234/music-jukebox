@@ -32,9 +32,21 @@ const DEFAULT_INVIDIOUS_MIRRORS = [
 
 let innertubeIosPromise: Promise<Innertube> | null = null;
 let innertubeAndroidPromise: Promise<Innertube> | null = null;
+let innertubeWebCookiePromise: Promise<Innertube> | null = null;
 
 function getInnertube(clientType: ClientType): Promise<Innertube> {
   const cookie = process.env.YOUTUBE_COOKIE?.trim() || undefined;
+  if (clientType === ClientType.WEB) {
+    if (!innertubeWebCookiePromise) {
+      innertubeWebCookiePromise = Innertube.create({
+        cookie,
+      }).catch((err) => {
+        innertubeWebCookiePromise = null;
+        throw err;
+      });
+    }
+    return innertubeWebCookiePromise;
+  }
   if (clientType === ClientType.IOS) {
     if (!innertubeIosPromise) {
       innertubeIosPromise = Innertube.create({
@@ -260,7 +272,16 @@ export async function resolveAudioStream(
     }
   }
 
-  // 2. Direct Innertube (IOS -> ANDROID) — fast & zero external mirror dependency
+  // 2. Direct Innertube: if YOUTUBE_COOKIE is configured, try authenticated WEB client first
+  if (process.env.YOUTUBE_COOKIE?.trim()) {
+    const webRes = await resolveViaInnertube(videoId, ClientType.WEB);
+    if (webRes) {
+      setCached(videoId, webRes);
+      return webRes;
+    }
+  }
+
+  // Try unauthenticated IOS -> ANDROID Innertube clients
   const iosRes = await resolveViaInnertube(videoId, ClientType.IOS);
   if (iosRes) {
     setCached(videoId, iosRes);
