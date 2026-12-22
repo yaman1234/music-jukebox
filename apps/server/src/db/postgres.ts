@@ -155,8 +155,8 @@ export class PostgresPersistence {
       playbackMode: r.playback_mode as PlaybackMode,
       votingMode: r.voting_mode as VotingMode,
       settings: {
-        maxSongDurationSec: rawSettings.maxSongDurationSec ?? 600,
-        maxSongsPerUser: rawSettings.maxSongsPerUser ?? 5,
+        maxSongDurationSec: rawSettings.maxSongDurationSec ?? 0,
+        maxSongsPerUser: rawSettings.maxSongsPerUser ?? 0,
         skipThresholdRatio: rawSettings.skipThresholdRatio ?? 0.4,
         queueLocked: rawSettings.queueLocked ?? false,
         sponsorBlockEnabled: rawSettings.sponsorBlockEnabled ?? true,

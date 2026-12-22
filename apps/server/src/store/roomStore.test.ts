@@ -65,11 +65,16 @@ describe("RoomStore core logic", () => {
     if ("error" in guestJoin) throw new Error(guestJoin.error);
     const guest = guestJoin.participant;
 
+    // Default limits are disabled (0)
+    expect(room.settings.maxSongDurationSec).toBe(0);
+    expect(room.settings.maxSongsPerUser).toBe(0);
+
     // Non-embeddable rejected
     expect("error" in (await store.addSong(room.code, guest.id, "NOEMBED1234"))).toBe(true);
     // Livestream rejected
     expect("error" in (await store.addSong(room.code, guest.id, "LIVESTREAM1"))).toBe(true);
-    // Exceeds max duration rejected for guest
+    // Enable max duration limit (600s) -> long video rejected for guest
+    store.updateSettings(room.code, host.id, { settings: { maxSongDurationSec: 600 } });
     expect("error" in (await store.addSong(room.code, guest.id, "LONGVIDEO11"))).toBe(true);
 
     // First valid track starts playing immediately

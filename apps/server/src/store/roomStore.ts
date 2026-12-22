@@ -59,8 +59,8 @@ interface InternalRoomState {
 }
 
 const DEFAULT_SETTINGS: RoomSettings = {
-  maxSongDurationSec: 600,
-  maxSongsPerUser: 5,
+  maxSongDurationSec: 0,
+  maxSongsPerUser: 0,
   skipThresholdRatio: 0.4,
   queueLocked: false,
   sponsorBlockEnabled: true,
@@ -455,7 +455,11 @@ export class RoomStore {
     if (isDuplicate) return { error: "That song is already in the queue" };
 
     const userQueuedCount = state.queue.filter((q) => q.addedByParticipantId === participantId).length;
-    if (!isModerator(participant) && userQueuedCount >= state.room.settings.maxSongsPerUser) {
+    if (
+      !isModerator(participant) &&
+      state.room.settings.maxSongsPerUser > 0 &&
+      userQueuedCount >= state.room.settings.maxSongsPerUser
+    ) {
       return { error: `You can only have ${state.room.settings.maxSongsPerUser} songs in the queue at once` };
     }
 
@@ -474,6 +478,7 @@ export class RoomStore {
     if (
       durationSec > 0 &&
       !isModerator(participant) &&
+      state.room.settings.maxSongDurationSec > 0 &&
       durationSec > state.room.settings.maxSongDurationSec
     ) {
       return {
