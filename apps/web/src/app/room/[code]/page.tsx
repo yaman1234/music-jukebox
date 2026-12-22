@@ -1348,6 +1348,9 @@ export default function RoomPage() {
                       mode={isAdmin ? "host" : "synced_guest"}
                       fullWidth
                       videoId={nowPlaying.youtubeVideoId}
+                      trackTitle={nowPlaying.title}
+                      trackArtist={nowPlaying.channelName}
+                      trackThumbnail={nowPlaying.thumbnailUrl}
                       isPlaying={isPlaying}
                       offsetSec={snapshot.playback.offsetSec}
                       startedAtServerMs={snapshot.playback.startedAtServerMs}
@@ -1356,6 +1359,7 @@ export default function RoomPage() {
                       sponsorBlockEnabled={settings.sponsorBlockEnabled}
                       smoothFadeEnabled={settings.smoothFadeEnabled}
                       onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
+                      onSkip={isAdmin ? () => handlePlaybackControl("skip") : undefined}
                       onError={isAdmin ? handlePlayerError : undefined}
                       onPlayStateChange={
                         isAdmin

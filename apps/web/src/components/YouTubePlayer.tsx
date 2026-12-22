@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Headphones, Video, Volume2 } from "lucide-react";
+import { Headphones, Sun, Video, Volume2 } from "lucide-react";
 import type { SkipSegment } from "@vibequeue/shared";
 
 interface YTPlayer {
@@ -89,6 +89,9 @@ function loadYouTubeIframeApi(): Promise<YTNamespace> {
 interface YouTubePlayerProps {
   mode: "host" | "synced_guest";
   videoId: string;
+  trackTitle?: string;
+  trackArtist?: string;
+  trackThumbnail?: string;
   isPlaying: boolean;
   offsetSec: number;
   startedAtServerMs: number;
@@ -98,6 +101,7 @@ interface YouTubePlayerProps {
   smoothFadeEnabled?: boolean;
   fullWidth?: boolean;
   onEnded?: () => void;
+  onSkip?: () => void;
   onError?: (code: number) => void;
   onPlayStateChange?: (playing: boolean, currentTimeSec: number) => void;
   onSponsorSkip?: (segment: SkipSegment) => void;
@@ -107,6 +111,9 @@ interface YouTubePlayerProps {
 export function YouTubePlayer({
   mode,
   videoId,
+  trackTitle,
+  trackArtist,
+  trackThumbnail,
   isPlaying,
   offsetSec,
   startedAtServerMs,
@@ -116,6 +123,7 @@ export function YouTubePlayer({
   smoothFadeEnabled = false,
   fullWidth = false,
   onEnded,
+  onSkip,
   onError,
   onPlayStateChange,
   onSponsorSkip,
@@ -130,8 +138,11 @@ export function YouTubePlayer({
   const lastSkippedSegmentKeyRef = useRef<string | null>(null);
   const baseVolumeRef = useRef(100);
   const isFadingRef = useRef(false);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const [guestUnlocked, setGuestUnlocked] = useState(mode === "host");
   const [audioOnly, setAudioOnly] = useState(false);
+  const [keepAwake, setKeepAwake] = useState(false);
+  const [wakeLockSupported, setWakeLockSupported] = useState(false);
 
   const syncRef = useRef({
     mode,
@@ -156,8 +167,22 @@ export function YouTubePlayer({
     guestUnlocked,
   };
 
-  const callbacksRef = useRef({ onEnded, onError, onPlayStateChange, onSponsorSkip, onTimeUpdate });
-  callbacksRef.current = { onEnded, onError, onPlayStateChange, onSponsorSkip, onTimeUpdate };
+  const callbacksRef = useRef({
+    onEnded,
+    onSkip,
+    onError,
+    onPlayStateChange,
+    onSponsorSkip,
+    onTimeUpdate,
+  });
+  callbacksRef.current = {
+    onEnded,
+    onSkip,
+    onError,
+    onPlayStateChange,
+    onSponsorSkip,
+    onTimeUpdate,
+  };
 
   const computeTargetSec = () => {
     const s = syncRef.current;
@@ -372,6 +397,153 @@ export function YouTubePlayer({
     }
   }, [smoothFadeEnabled]);
 
+  // Detect Screen Wake Lock support (keeps mobile playback alive without auto-locking)
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && "wakeLock" in navigator) {
+      setWakeLockSupported(true);
+    }
+  }, []);
+
+  // Acquire / release Screen Wake Lock when Keep Awake is enabled
+  useEffect(() => {
+    if (!wakeLockSupported) return;
+    let active = true;
+
+    const acquire = async () => {
+      if (!active || !keepAwake) return;
+      try {
+        const nav = navigator as Navigator & {
+          wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> };
+        };
+        if (nav.wakeLock) {
+          wakeLockRef.current = await nav.wakeLock.request("screen");
+        }
+      } catch {
+        // Ignore if battery saver or browser blocks wake lock
+      }
+    };
+
+    const release = async () => {
+      try {
+        await wakeLockRef.current?.release();
+      } catch {
+        // Ignore release errors
+      }
+      wakeLockRef.current = null;
+    };
+
+    if (keepAwake) {
+      void acquire();
+    } else {
+      void release();
+    }
+
+    const onVisibility = () => {
+      if (!document.hidden && keepAwake) {
+        void acquire();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+      void release();
+    };
+  }, [keepAwake, wakeLockSupported]);
+
+  // Background / visibility playback resilience: attempt to resume when backgrounded or returning to tab
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!readyRef.current || !playerRef.current) return;
+      const s = syncRef.current;
+      if (!s.isPlaying || (s.mode === "synced_guest" && !s.guestUnlocked)) return;
+
+      if (document.hidden) {
+        // Attempt to keep YouTube playback running in background-capable mobile browsers
+        setTimeout(() => {
+          if (readyRef.current && playerRef.current && syncRef.current.isPlaying) {
+            if (playerRef.current.getPlayerState?.() !== 1) {
+              playerRef.current.playVideo();
+            }
+          }
+        }, 300);
+      } else {
+        // Returning from background/lock screen: resync immediately to live position
+        const target = computeTargetSec();
+        const current = playerRef.current.getCurrentTime?.() ?? 0;
+        if (Math.abs(current - target) > 1.5) {
+          playerRef.current.seekTo(target, true);
+        }
+        if (playerRef.current.getPlayerState?.() !== 1) {
+          playerRef.current.playVideo();
+        }
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, []);
+
+  // Media Session API: lock-screen & notification shade metadata + playback controls on phones
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession;
+
+    if (typeof MediaMetadata !== "undefined" && trackTitle) {
+      ms.metadata = new MediaMetadata({
+        title: trackTitle,
+        artist: trackArtist ?? "VibeQueue",
+        album: "VibeQueue",
+        artwork: trackThumbnail
+          ? [
+              { src: trackThumbnail, sizes: "480x360", type: "image/jpeg" },
+              { src: trackThumbnail, sizes: "512x512", type: "image/jpeg" },
+            ]
+          : [],
+      });
+    }
+
+    ms.playbackState = isPlaying ? "playing" : "paused";
+
+    const safeSetHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Action not supported on this browser
+      }
+    };
+
+    safeSetHandler("play", () => {
+      if (!readyRef.current || !playerRef.current) return;
+      playerRef.current.playVideo();
+      if (syncRef.current.mode === "host") {
+        callbacksRef.current.onPlayStateChange?.(true, playerRef.current.getCurrentTime?.() ?? 0);
+      }
+    });
+
+    safeSetHandler("pause", () => {
+      if (!readyRef.current || !playerRef.current) return;
+      playerRef.current.pauseVideo();
+      if (syncRef.current.mode === "host") {
+        callbacksRef.current.onPlayStateChange?.(false, playerRef.current.getCurrentTime?.() ?? 0);
+      }
+    });
+
+    safeSetHandler(
+      "nexttrack",
+      mode === "host" && callbacksRef.current.onSkip
+        ? () => callbacksRef.current.onSkip?.()
+        : null
+    );
+
+    return () => {
+      safeSetHandler("play", null);
+      safeSetHandler("pause", null);
+      safeSetHandler("nexttrack", null);
+    };
+  }, [trackTitle, trackArtist, trackThumbnail, isPlaying, mode]);
+
   // Drift correction heartbeat every 5 seconds in Synced "Listen Together" mode
   useEffect(() => {
     if (mode !== "synced_guest" || !guestUnlocked) return;
@@ -426,27 +598,49 @@ export function YouTubePlayer({
         )}
       </div>
 
-      {mode === "synced_guest" && guestUnlocked && (
-        <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-2 text-xs">
+      {(wakeLockSupported || (mode === "synced_guest" && guestUnlocked)) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-2 text-xs">
           <span className="flex items-center gap-1.5 text-emerald-300">
             <Headphones className="h-3.5 w-3.5" />
-            {audioOnly ? "Audio-Only Synced" : "Synced Audio Active"}
+            {mode === "synced_guest"
+              ? audioOnly
+                ? "Audio-Only Synced"
+                : "Synced Audio Active"
+              : "Mobile Playback Controls"}
           </span>
-          <button
-            type="button"
-            onClick={() => setAudioOnly((v) => !v)}
-            className="flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-700"
-          >
-            {audioOnly ? (
-              <>
-                <Video className="h-3 w-3" /> Show Video
-              </>
-            ) : (
-              <>
-                <Headphones className="h-3 w-3" /> Audio-Only
-              </>
+          <div className="flex items-center gap-1.5">
+            {wakeLockSupported && (
+              <button
+                type="button"
+                onClick={() => setKeepAwake((v) => !v)}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                  keepAwake
+                    ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40"
+                    : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                }`}
+                title="Prevent your phone screen from sleeping while music plays"
+              >
+                <Sun className="h-3 w-3" /> {keepAwake ? "Screen Awake" : "Keep Awake"}
+              </button>
             )}
-          </button>
+            {mode === "synced_guest" && guestUnlocked && (
+              <button
+                type="button"
+                onClick={() => setAudioOnly((v) => !v)}
+                className="flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-700"
+              >
+                {audioOnly ? (
+                  <>
+                    <Video className="h-3 w-3" /> Show Video
+                  </>
+                ) : (
+                  <>
+                    <Headphones className="h-3 w-3" /> Audio-Only
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

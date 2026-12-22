@@ -10,8 +10,8 @@ A full working end-to-end social jukebox is built as an npm workspaces monorepo 
 - **Monorepo & Shared Types (`packages/shared`)**
   - Shared TypeScript interfaces for rooms, participants, queue items, playback state, YouTube search results, SponsorBlock skip segments, skip votes, Party Wrapped, Socket.IO event contracts, YouTube video & playlist ID parsers, anonymous YouTube playlist URL builder (`buildYouTubePlaylistUrl`), duration formatter, and deterministic queue sorting (`netVotes DESC`, `addedAt ASC`).
 - **Backend Server (`apps/server` — Fastify + Socket.IO)**
-  - REST endpoints: `GET /health`, `POST /api/rooms`, `GET /api/rooms/:code`, `GET /api/rooms/:code/wrapped`, `GET /api/youtube/search?q=...`, `GET /api/lyrics?title=...`.
-  - Real-time Socket.IO handlers: `room:join`, `queue:add`, `queue:import_playlist`, `queue:vote`, `queue:remove`, `playback:control`, `playback:skip_vote`, `room:update_settings`, `participant:set_role`, `room:end`, and `reaction:send`.
+  - REST endpoints: `GET /health`, `GET /api/stats`, `GET /api/rooms`, `POST /api/rooms`, `GET /api/rooms/:code`, `GET /api/rooms/:code/wrapped`, `GET /api/songs/highlights`, `GET /api/youtube/search?q=...`, `GET /api/lyrics?title=...`.
+  - Real-time Socket.IO handlers: `room:join`, `queue:add`, `queue:import_playlist`, `queue:vote`, `queue:remove`, `queue:pin`, `queue:reorder`, `playback:control`, `playback:skip_vote`, `room:update_settings`, `participant:set_role`, `participant:kick`, `chat:send`, `room:end`, and `reaction:send`.
   - **YouTube Service (`apps/server/src/services/youtube.ts`)**:
     - Keyword search & bulk playlist import (up to 25 tracks) via YouTube Data API v3 (when `YOUTUBE_API_KEY` is set) with 24-hour TTL caching.
     - Video metadata & validation: rejects non-embeddable videos, livestreams, duplicates, and tracks exceeding the room's max duration; falls back to YouTube oEmbed when `YOUTUBE_API_KEY` is not configured.
@@ -26,23 +26,25 @@ A full working end-to-end social jukebox is built as an npm workspaces monorepo 
     - **Synced Lyrics Service (`apps/server/src/services/lyrics.ts`)**: Queries free LRCLIB API for synced karaoke LRC lines or plain lyrics with 24-hour caching.
     - **Vote-Token Economy**: `TOKENS` mode deducts Vibe Tokens for `+1` votes or `+3` Super-Boosts and automatically refills `+1` token every 3 minutes (capped at 10).
     - **DJ Karma**: Awards karma to song submitters on upvotes/boosts and `+5` (`+10` in Mystery Mode) completion karma when tracks play through cleanly.
-    - **Host Reconnect Grace Period**: Keeps rooms alive for 5 minutes if the Host disconnects accidentally and broadcasts `room:host_status`.
+    - **Host Reconnect Grace Period, Auto-Host Transfer & Auto-Claim**: Keeps rooms alive for 5 minutes if the Host disconnects, automatically promotes a connected Co-Host (or earliest Guest) when the timer expires, and auto-claims Host when joining an abandoned room.
+    - **Keep Active, Keep Playing When Empty & Ghost Room Cleanup**: Rooms with 0 users for >15 minutes auto-end (preserving Party Wrapped history) unless **Keep Active** is enabled; **Keep Playing When Empty** runs server-side track auto-advance like a live 24/7 radio even with 0 browsers connected.
+    - **Live Room Chat & Activity Feed**: Real-time chat messages (`chat:send` → `chat:message`) plus automatic system logs for joins, leaves, adds, removals, pins, reorders, skips, role changes, and kicks.
   - **PostgreSQL Persistence (`apps/server/src/db/postgres.ts`)**:
     - Automatically connects to `DATABASE_URL` (with SSL for cloud providers like Supabase/Neon, or plain local Docker Postgres), auto-creates `rooms`, `participants`, and `queue_items` tables on startup, persists changes in real time, and restores active rooms after server restarts. Falls back cleanly to in-memory if `DATABASE_URL` is unset or unreachable.
 - **Web Frontend (`apps/web` — Next.js 15 + React 19 + Tailwind CSS v4)**
-  - **Home Page (`/`)**: Create a room (Host) or join an existing room by code (Guest).
+  - **Home Page (`/`)**: Create a room (with optional 4-digit PIN & Mood Starter Pack), join by code, clickable **Live Stats** (`Active Rooms` expands all live rooms with one-click Join), **Recent Parties & Saved History**, **Community Tracks** (`Recent Songs` & `Favourite Songs` tabs), and a 4-step **How VibeQueue Works** guide.
   - **Room Page (`/room/[code]`)**:
-    - **QR Code Invite Modal** (`QrInviteModal`), **Copy Link**, **TV Display** shortcut, and direct invite-link nickname prompt.
+    - **Two-Column Desktop & Mobile-First Layout**: Full-width Now Playing video on the left (full wrapping song titles on mobile) with a sticky right sidebar containing **Search/Add** on top (floating overlay results) and 4 tabs: **Up Next** | **Lyrics** | **Chat** (with unread icon badge) | **History** (Played/Skipped/Removed with one-click Re-queue).
+    - **Header Controls**: Back to Home, QR Code Invite Modal, Copy Link, TV Display shortcut, clickable **Users (`N`)** drawer (shows `(You)`, role badges, karma, and Host **Co-Host / Transfer Host / Kick** actions), Queue Lock, Rules, and End Party.
     - **Now Playing (#1)** with **YouTube IFrame Player API** (`YouTubePlayer`):
-      - Auto-advance on track end, auto-skip on player error, **SponsorBlock Auto-Trim**, **Host Speaker vs. Synced "Listen Together"** mode (with Guest "Tap to Join & Unmute" overlay, **Audio-Only / Data-Saver** mini-bar toggle, and 5s drift correction), **Song Dedications**, and collapsible **Synced Lyrics / Karaoke View** (`LyricsPanel`).
-    - **Tug-of-War Skip Bar** (`SkipTugOfWar`): Vote **Skip** vs. **Keep Playing** with a live consensus progress bar.
+      - Auto-advance on track end, auto-skip on player error, **Restart & Clickable Seek Bar**, **SponsorBlock Auto-Trim**, **Smooth Fade-In / Fade-Out** (3s volume ramp setting), **Host Speaker vs. Synced "Listen Together"** mode (with Guest "Tap to Join & Unmute" overlay, **Audio-Only** mini-bar toggle, and 5s drift correction), **Song Dedications**, and synced **Karaoke Lyrics** (`LyricsPanel`, 250ms sync).
+      - **Mobile Background & PWA Support**: Lock-screen & notification controls via **Media Session API**, **Keep Awake** toggle via **Screen Wake Lock API**, visibility auto-resume/resync, and installable PWA manifest (`manifest.webmanifest`).
+    - **Queue Moderation & UX**: Host/Co-Host **Pin to #2**, **Drag-and-Drop Reordering**, compact **Vote Toaster**, global saved nickname (`vq_global_nick`), and auto-hiding **Scroll-to-Top / Scroll-to-Bottom** buttons.
+    - **Tug-of-War Skip Bar** (`SkipTugOfWar`): Vote **Skip** vs. **Keep Playing** with a live consensus progress bar and configurable **Skip Threshold (`20%–80%`)** slider in Rules.
     - **Live Floating Emoji Reactions** (`FloatingReactions`): Send reactions (`🔥`, `🎵`, `💃`, `🙌`, `❤️`, `😂`) that animate across everyone's screen and the TV Display.
     - **DJ Karma Leaderboard**: Live Top DJs strip with a crown for `#1`.
-    - **Admin Controls & Rules**: Play/Pause, Skip, Queue Lock/Unlock, Playback Mode, Voting Economy (Classic vs. Vibe Tokens), SponsorBlock toggle, room limits, and **End Party**.
-    - **Smart Add Song, Search & Playlist Import (`AddSongPanel`)**: Paste any YouTube video URL/ID, search YouTube by keyword, or (as Host) paste a YouTube playlist URL to bulk-import tracks.
-    - **Up Next Queue (#2+)**: Classic upvote/downvote or Vibe Token `+1` / `+3` Super-Boost buttons with live re-sorting.
+    - **Admin Rules Drawer**: Playback Mode, Voting Economy (Classic vs. Vibe Tokens), SponsorBlock, Auto-DJ Filler, Blind/Mystery Mode, Smooth Fade-In/Fade-Out, Keep Active, Keep Playing When Empty, toggleable Max Queued Songs & Max Song Duration (disabled by default), and Skip Threshold slider.
     - **Party Wrapped Modal & Permanent Recap Page (`/room/[code]/wrapped`)**: Shown when the Host ends the party and accessible anytime via a shareable URL backed by PostgreSQL, with Top DJ, Crowd Favorite, full tracklist, one-click **Open All Songs as YouTube Playlist** (no sign-in required), **Copy List**, **Share Recap**, and **JSON Export**.
-  - **Home Page (`/`) — Recent Parties & Saved History**: Automatically remembers rooms created/joined in `localStorage`, fetches live status & played counts from PostgreSQL, and lets users rejoin active rooms or view past playlist history without signing in.
   - **TV / Party Display Mode (`/room/[code]/tv`)**:
     - Full-screen ambient display with large Now Playing artwork & progress bar, Top 3 Up Next ticker, Top DJ badge, corner QR code, and live floating emoji reactions.
 - **Automated Testing (`vitest`)**

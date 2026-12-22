@@ -2,7 +2,7 @@
 
 > **Working Title:** VibeQueue (Collaborative YouTube Jukebox)  
 > **Platform Strategy:** Mobile-First Web App (PWA) first → Native Mobile App (React Native / Flutter) in Phase 4  
-> **Document Version:** 1.2 *(Phases 1–3 + Auto-DJ, Mood Presets, Synced Lyrics, Mystery Mode, Co-Host, Dedications, Audio-Only Sync, Private PINs & PostgreSQL Persistence Complete)*  
+> **Document Version:** 1.3 *(Deployed on Render + Netlify + Supabase; Phases 1–3 + Host Moderation, Live Chat/Activity Log, Drag-and-Drop Reorder, Smooth Fade, Unattended Radio Mode & Mobile PWA/Background Support Complete)*  
 
 ---
 
@@ -222,9 +222,12 @@ Vote
 | Method & Path | Description |
 | :--- | :--- |
 | `GET /health` | Server health check + PostgreSQL status (`connected` or `in-memory`). |
-| `POST /api/rooms` | Creates a new room and returns `{ room, host, hostToken }`. |
+| `GET /api/stats` | Global live stats: active rooms, online listeners, total rooms, songs played, starter playlists. |
+| `GET /api/rooms` | Lists all live active rooms (hiding 0-online ghost rooms unless `keepActive`). |
+| `POST /api/rooms` | Creates a new room (with optional PIN & Mood Starter Pack) and returns `{ room, host, hostToken }`. |
 | `GET /api/rooms/:code` | Returns room metadata, online count, queued count, and played count (falls back to PostgreSQL for ended rooms). |
 | `GET /api/rooms/:code/wrapped` | Returns permanent Party Wrapped summary and played tracklist from memory or PostgreSQL. |
+| `GET /api/songs/highlights` | Returns latest 12 recently played songs and top 12 favourite songs (PostgreSQL with in-memory fallback). |
 | `GET /api/youtube/search?q=...` | Searches embeddable, non-live YouTube tracks via YouTube Data API v3 (24h cached). |
 | `GET /api/lyrics?title=...&channel=...` | Fetches synced LRC or plain lyrics from LRCLIB (free, no API key, 24h cached). |
 
@@ -236,13 +239,19 @@ Vote
 | Client → Server | `queue:add` | `{ roomCode, urlOrId, title?, channelName?, durationSec? }` | Validates video (embeddable, non-live, duration, duplicates), fetches SponsorBlock segments, and queues track. |
 | Client → Server | `queue:import_playlist` | `{ roomCode, playlistUrlOrId }` | Admin-only bulk import (up to 25 tracks) from a YouTube playlist URL. |
 | Client → Server | `queue:vote` | `{ roomCode, queueItemId, delta }` | Casts Classic upvote/downvote or spends Vibe Tokens (`+1` / `+3` Super-Boost); updates DJ Karma. |
-| Client → Server | `queue:remove` | `{ roomCode, queueItemId }` | Removes a track (Host or original submitter). |
+| Client → Server | `queue:remove` | `{ roomCode, queueItemId }` | Removes a track (Host, Co-Host, or original submitter) and moves it to History (`REMOVED`). |
+| Client → Server | `queue:pin` | `{ roomCode, queueItemId }` | Host/Co-Host toggle to pin a track straight to `#2` (Up Next). |
+| Client → Server | `queue:reorder` | `{ roomCode, orderedItemIds }` | Host/Co-Host drag-and-drop manual queue reordering. |
+| Client → Server | `chat:send` | `{ roomCode, text }` | Sends a live room chat message (attached to current song context). |
 | Client → Server | `playback:control` | `{ roomCode, action: "play"\|"pause"\|"skip"\|"seek"\|"ended", offsetSec? }` | Admin-only playback control & auto-advance trigger. |
 | Client → Server | `playback:skip_vote` | `{ roomCode, choice: "skip" \| "keep" }` | Casts or toggles off a tug-of-war skip/keep vote. |
 | Client → Server | `room:update_settings` | `{ roomCode, playbackMode?, votingMode?, settings? }` | Admin-only room rules, Host/Synced mode, Classic/Tokens mode, Queue Lock, and SponsorBlock toggle. |
 | Client → Server | `participant:set_role` | `{ roomCode, targetParticipantId, action }` | Admin-only Co-Host promotion/demotion or full Host transfer ("Pass the Mic"). |
+| Client → Server | `participant:kick` | `{ roomCode, targetParticipantId }` | Admin-only kick & session-token ban for disruptive guests. |
 | Client → Server | `room:end` | `{ roomCode }` | Admin-only session end; compiles and broadcasts Party Wrapped. |
 | Client → Server | `reaction:send` | `{ roomCode, emoji }` | Broadcasts floating live emoji reaction. |
+| Server → Client | `chat:message` | `{ message }` | Broadcasts user chat messages and live system activity logs. |
+| Server → Client | `room:kicked` | `{ reason }` | Notifies and disconnects a kicked participant immediately. |
 | Server → Client | `room:mystery_reveal` | `{ trackTitle, addedByNickname, bonusKarma }` | Reveals the Mystery DJ and bonus karma when a track finishes in Blind/Mystery Mode. |
 | Server → Client | `room:participants` | `{ participants }` | Updates online roster, Vibe Token balances, and DJ Karma leaderboard. |
 | Server → Client | `room:host_status` | `{ hostConnected, graceEndsAtMs? }` | Notifies guests when the host disconnects/reconnects (5-minute grace period). |
@@ -358,8 +367,8 @@ flowchart LR
 | **M2: Alpha Core** | Dev — Phase 1 | **Done** | Create/join rooms, add YouTube URLs/search, real-time voting queue, Host YouTube IFrame Player auto-advance, Admin controls. | 2+ browsers can join a room, add songs, vote a song into #2, and watch it play next automatically. |
 | **M3: Beta Playback** | Dev — Phase 2 | **Done** | QR code invites, playlist import, SponsorBlock auto-trim, Synced Listen-Together mode, error auto-skip, 5m host reconnect grace period. | Playlist imports cleanly; non-music intros auto-skip; remote devices stay within 1.5s sync. |
 | **M4: Feature Complete (v1)** | Dev — Phase 3 | **Done** | Vote tokens, DJ Karma, Tug-of-War skip bar, live reactions, TV Display mode (`/tv`), Party Wrapped (`/wrapped`), Recent Parties history, one-click YouTube playlist export, PostgreSQL persistence. | Full end-to-end party session runs smoothly from QR join to persistent Party Wrapped summary. |
-| **M5: QA & Hardening** | Testing & QA | **In Progress** | Vitest unit + multi-client Socket.IO integration tests (done), mobile browser QA, rate limiting, load testing (50 users/room). | All automated tests pass; 0 critical bugs on iOS Safari & Android Chrome; `< 300ms` vote latency. |
-| **M6: Public Launch (v1.0)** | Deployment | **Planned** | Production CI/CD, hosted frontend/backend/DB/Redis, monitoring & quota alerts live. | Live public URL tested with a real group of 5–10 friends; zero downtime during session. |
+| **M5: QA & Hardening** | Testing & QA | **Done** | 21 Vitest unit + multi-client Socket.IO integration tests, mobile-first room UI/UX, Host moderation (kick/pin/seek/reorder), ghost room cleanup, and live Supabase SQL verification. | All automated tests pass; typechecks green across all workspaces. |
+| **M6: Public Launch (v1.0)** | Deployment | **Done** | Deployed Backend on Render (`music-jukebox.onrender.com`), Frontend on Netlify (`music-jukebox-web.netlify.app`), and PostgreSQL on Supabase (IPv4 Session Pooler). | Live public URLs connected end-to-end with real-time WebSockets and persistent DB. |
 | **M7: Smart & Multi-Source** | Dev — Phase 4 | **Planned** | Spotify link auto-match, AI Vibe Check / Auto-DJ, PWA installability. | Pasting a Spotify track URL queues the matching YouTube song seamlessly. |
 | **M8: Mobile Companion** | Dev — Phase 4 | **Planned** | React Native / Expo app connected to existing backend API & WebSockets. | App builds for iOS/Android test tracks and syncs live with web rooms. |
 
