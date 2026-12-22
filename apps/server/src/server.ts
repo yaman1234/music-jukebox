@@ -150,9 +150,17 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
   });
 
   // Native HTML5 <audio> background playback proxy (supports HTTP Range for iOS Safari & seeking)
-  app.get<{ Params: { videoId: string } }>("/api/audio/:videoId", async (req, reply) => {
+  app.get<{
+    Params: { videoId: string };
+    Querystring: { title?: string; artist?: string; duration?: string };
+  }>("/api/audio/:videoId", async (req, reply) => {
     const videoId = req.params.videoId.trim();
-    let resolved = await resolveAudioStream(videoId);
+    const hint = {
+      title: req.query.title?.trim() || undefined,
+      artist: req.query.artist?.trim() || undefined,
+      durationSec: req.query.duration ? Number(req.query.duration) : undefined,
+    };
+    let resolved = await resolveAudioStream(videoId, false, hint);
     if (!resolved) {
       return reply.code(404).send({ error: "Audio stream unavailable for this video" });
     }
@@ -170,7 +178,7 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
     let upstream = await fetchUpstream(resolved.url);
     if (upstream.status === 403 || upstream.status === 410) {
       invalidateAudioCache(videoId);
-      resolved = await resolveAudioStream(videoId, true);
+      resolved = await resolveAudioStream(videoId, true, hint);
       if (!resolved) {
         return reply.code(502).send({ error: "Audio stream expired and could not be refreshed" });
       }

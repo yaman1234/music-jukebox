@@ -110,7 +110,11 @@ export function AudioPlayer({
     return Math.max(0, s.offsetSec + (approxServerNow - s.startedAtServerMs) / 1000);
   };
 
-  const streamUrl = `${SERVER_URL}/api/audio/${encodeURIComponent(videoId)}`;
+  const qs = new URLSearchParams();
+  if (trackTitle) qs.set("title", trackTitle);
+  if (trackArtist) qs.set("artist", trackArtist);
+  if (durationSec > 0) qs.set("duration", String(Math.round(durationSec)));
+  const streamUrl = `${SERVER_URL}/api/audio/${encodeURIComponent(videoId)}?${qs.toString()}`;
 
   // Load new track when videoId changes
   useEffect(() => {

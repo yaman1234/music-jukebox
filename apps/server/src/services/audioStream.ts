@@ -1,10 +1,17 @@
 import { ClientType, Innertube } from "youtubei.js";
+import { cleanTrackQuery } from "./lyrics.js";
 
 export interface ResolvedAudioStream {
   url: string;
   mimeType: string;
   contentLength?: number;
   source: string;
+}
+
+export interface AudioResolveHint {
+  title?: string;
+  artist?: string;
+  durationSec?: number;
 }
 
 interface CacheEntry {
@@ -15,43 +22,18 @@ interface CacheEntry {
 const VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_CACHE = 200;
-const MIRROR_TIMEOUT_MS = 4500;
+const REQUEST_TIMEOUT_MS = 4500;
 
 const audioCache = new Map<string, CacheEntry>();
 
-const DEFAULT_PIPED_MIRRORS = [
-  "https://pipedapi.kavin.rocks",
-  "https://pipedapi.adminforge.de",
-  "https://api.piped.yt",
-];
-
-const DEFAULT_INVIDIOUS_MIRRORS = [
-  "https://inv.nadeko.net",
-  "https://yewtu.be",
-];
-
 let innertubeIosPromise: Promise<Innertube> | null = null;
 let innertubeAndroidPromise: Promise<Innertube> | null = null;
-let innertubeWebCookiePromise: Promise<Innertube> | null = null;
 
 function getInnertube(clientType: ClientType): Promise<Innertube> {
-  const cookie = process.env.YOUTUBE_COOKIE?.trim() || undefined;
-  if (clientType === ClientType.WEB) {
-    if (!innertubeWebCookiePromise) {
-      innertubeWebCookiePromise = Innertube.create({
-        cookie,
-      }).catch((err) => {
-        innertubeWebCookiePromise = null;
-        throw err;
-      });
-    }
-    return innertubeWebCookiePromise;
-  }
   if (clientType === ClientType.IOS) {
     if (!innertubeIosPromise) {
       innertubeIosPromise = Innertube.create({
         client_type: ClientType.IOS,
-        cookie,
         retrieve_player: false,
       }).catch((err) => {
         innertubeIosPromise = null;
@@ -63,7 +45,6 @@ function getInnertube(clientType: ClientType): Promise<Innertube> {
   if (!innertubeAndroidPromise) {
     innertubeAndroidPromise = Innertube.create({
       client_type: ClientType.ANDROID,
-      cookie,
       retrieve_player: false,
     }).catch((err) => {
       innertubeAndroidPromise = null;
@@ -112,8 +93,7 @@ function pickBestAudioFormat(candidates: RawAudioCandidate[]): RawAudioCandidate
     .sort((a, b) => b.bitrate - a.bitrate);
   if (mp4.length > 0) return mp4[0];
 
-  const sorted = valid.sort((a, b) => b.bitrate - a.bitrate);
-  return sorted[0] ?? null;
+  return valid.sort((a, b) => b.bitrate - a.bitrate)[0] ?? null;
 }
 
 async function resolveViaInnertube(
@@ -158,94 +138,162 @@ async function resolveViaInnertube(
   }
 }
 
-async function resolveViaPiped(baseUrl: string, videoId: string): Promise<ResolvedAudioStream | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), MIRROR_TIMEOUT_MS);
-  try {
-    const cleanBase = baseUrl.replace(/\/+$/, "");
-    const res = await fetch(`${cleanBase}/streams/${videoId}`, {
-      signal: controller.signal,
-      headers: { Accept: "application/json" },
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      audioStreams?: Array<{
-        url?: string;
-        mimeType?: string;
-        bitrate?: number;
-        contentLength?: number;
-      }>;
-    };
-    const candidates: RawAudioCandidate[] = (data.audioStreams ?? [])
-      .filter((s) => Boolean(s.url))
-      .map((s) => ({
-        url: s.url!,
-        mimeType: (s.mimeType || "audio/mp4").split(";")[0].trim(),
-        bitrate: s.bitrate ?? 0,
-        contentLength: s.contentLength,
-      }));
-    const best = pickBestAudioFormat(candidates);
-    if (!best) return null;
-    return {
-      url: best.url,
-      mimeType: best.mimeType,
-      contentLength: best.contentLength,
-      source: `piped:${cleanBase}`,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+interface SaavnSongResult {
+  name?: string;
+  duration?: number | string | null;
+  playCount?: number | string | null;
+  language?: string;
+  artists?: {
+    primary?: Array<{ name?: string }>;
+  };
+  downloadUrl?: Array<{ quality?: string; url?: string }>;
 }
 
-async function resolveViaInvidious(
-  baseUrl: string,
-  videoId: string
-): Promise<ResolvedAudioStream | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), MIRROR_TIMEOUT_MS);
-  try {
-    const cleanBase = baseUrl.replace(/\/+$/, "");
-    const res = await fetch(`${cleanBase}/api/v1/videos/${videoId}?fields=adaptiveFormats`, {
-      signal: controller.signal,
-      headers: { Accept: "application/json" },
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      adaptiveFormats?: Array<{
-        url?: string;
-        type?: string;
-        bitrate?: string | number;
-        clen?: string | number;
-      }>;
-    };
-    const candidates: RawAudioCandidate[] = (data.adaptiveFormats ?? [])
-      .filter((f) => Boolean(f.url) && (f.type ?? "").toLowerCase().startsWith("audio/"))
-      .map((f) => ({
-        url: f.url!,
-        mimeType: (f.type || "audio/mp4").split(";")[0].trim(),
-        bitrate: Number(f.bitrate ?? 0),
-        contentLength: f.clen ? Number(f.clen) : undefined,
-      }));
-    const best = pickBestAudioFormat(candidates);
-    if (!best) return null;
-    return {
-      url: best.url,
-      mimeType: best.mimeType,
-      contentLength: best.contentLength,
-      source: `invidious:${cleanBase}`,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+const SAAVN_API_BASES = [
+  "https://saavn.sumit.co/api",
+  "https://jiosaavn-api-privatecvc2.vercel.app",
+];
+
+const UNWANTED_VARIANT_WORDS = [
+  "instrumental",
+  "karaoke",
+  "sped up",
+  "slowed",
+  "reverb",
+  "8d",
+  "lofi",
+  "lo-fi",
+  "remix",
+  "cover",
+];
+
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#039;|&apos;/gi, "'");
+}
+
+async function resolveViaJioSaavn(hint?: AudioResolveHint): Promise<ResolvedAudioStream | null> {
+  if (!hint?.title) return null;
+  const cleanedTitle = cleanTrackQuery(hint.title);
+  if (!cleanedTitle) return null;
+
+  const cleanedArtist = (hint.artist ?? "")
+    .replace(/\s*-\s*Topic$/i, "")
+    .replace(/VEVO$/i, "")
+    .replace(/\bOfficial\b/gi, "")
+    .trim();
+
+  const query =
+    cleanedArtist && !cleanedTitle.toLowerCase().includes(cleanedArtist.toLowerCase())
+      ? `${cleanedTitle} ${cleanedArtist}`
+      : cleanedTitle;
+
+  const wantedLower = cleanedTitle.toLowerCase();
+
+  for (const base of SAAVN_API_BASES) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const res = await fetch(
+        `${base}/search/songs?query=${encodeURIComponent(query)}&limit=10`,
+        {
+          signal: controller.signal,
+          headers: { Accept: "application/json" },
+        }
+      );
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        data?: { results?: SaavnSongResult[] };
+      };
+      const results = json.data?.results ?? [];
+      if (results.length === 0) continue;
+
+      let best: { score: number; url: string } | null = null;
+
+      for (const song of results) {
+        const downloads = song.downloadUrl ?? [];
+        const preferred =
+          downloads.find((d) => d.quality === "320kbps" && d.url) ??
+          downloads.find((d) => d.quality === "160kbps" && d.url) ??
+          downloads.find((d) => d.url);
+        if (!preferred?.url) continue;
+
+        const nameLower = decodeHtmlEntities(song.name ?? "").toLowerCase();
+        const langLower = (song.language ?? "").toLowerCase();
+        const primaryArtists = (song.artists?.primary ?? [])
+          .map((a) => decodeHtmlEntities(a.name ?? "").toLowerCase())
+          .join(" ");
+
+        let score = 0;
+
+        // Penalize instrumental/karaoke/remix knockoffs unless requested in the YouTube title
+        if (langLower === "instrumental" && !wantedLower.includes("instrumental")) {
+          score -= 50;
+        }
+        for (const word of UNWANTED_VARIANT_WORDS) {
+          if (nameLower.includes(word) && !wantedLower.includes(word)) {
+            score -= 40;
+          }
+        }
+
+        // Reward title word overlap
+        const titleWords = wantedLower.split(/\s+/).filter((w) => w.length >= 2);
+        let matchedWords = 0;
+        for (const w of titleWords) {
+          if (nameLower.includes(w) || primaryArtists.includes(w)) matchedWords++;
+        }
+        if (titleWords.length > 0) {
+          score += (matchedWords / titleWords.length) * 40;
+        }
+
+        // Reward artist match
+        if (cleanedArtist && primaryArtists.includes(cleanedArtist.toLowerCase())) {
+          score += 25;
+        }
+
+        // Reward popularity (originals have much higher playCount than random covers)
+        const plays = Number(song.playCount ?? 0);
+        if (plays > 0) {
+          score += Math.min(25, Math.log10(plays + 1) * 4);
+        }
+
+        // Reward close duration match when available
+        const songDur = Number(song.duration ?? 0);
+        if (hint.durationSec && hint.durationSec > 0 && songDur > 0) {
+          const diff = Math.abs(songDur - hint.durationSec);
+          if (diff <= 15) score += 20;
+          else if (diff <= 30) score += 10;
+          else if (diff > 90) score -= 20;
+        }
+
+        if (!best || score > best.score) {
+          best = { score, url: preferred.url };
+        }
+      }
+
+      if (best && best.score >= 15) {
+        return {
+          url: best.url,
+          mimeType: "audio/mp4",
+          source: `jiosaavn:${base}`,
+        };
+      }
+    } catch {
+      // Try next mirror
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  return null;
 }
 
 export async function resolveAudioStream(
   videoId: string,
-  forceRefresh = false
+  forceRefresh = false,
+  hint?: AudioResolveHint
 ): Promise<ResolvedAudioStream | null> {
   if (!VIDEO_ID_REGEX.test(videoId)) return null;
 
@@ -254,34 +302,7 @@ export async function resolveAudioStream(
     if (cached) return cached;
   }
 
-  // 1. User-configured Piped / Invidious instance takes top priority if set
-  const customPiped = process.env.PIPED_API_URL?.trim();
-  if (customPiped) {
-    const res = await resolveViaPiped(customPiped, videoId);
-    if (res) {
-      setCached(videoId, res);
-      return res;
-    }
-  }
-  const customInvidious = process.env.INVIDIOUS_API_URL?.trim();
-  if (customInvidious) {
-    const res = await resolveViaInvidious(customInvidious, videoId);
-    if (res) {
-      setCached(videoId, res);
-      return res;
-    }
-  }
-
-  // 2. Direct Innertube: if YOUTUBE_COOKIE is configured, try authenticated WEB client first
-  if (process.env.YOUTUBE_COOKIE?.trim()) {
-    const webRes = await resolveViaInnertube(videoId, ClientType.WEB);
-    if (webRes) {
-      setCached(videoId, webRes);
-      return webRes;
-    }
-  }
-
-  // Try unauthenticated IOS -> ANDROID Innertube clients
+  // 1. Direct Innertube (iOS -> Android) — fast on local/residential IPs
   const iosRes = await resolveViaInnertube(videoId, ClientType.IOS);
   if (iosRes) {
     setCached(videoId, iosRes);
@@ -294,21 +315,11 @@ export async function resolveAudioStream(
     return androidRes;
   }
 
-  // 3. Fallback to public Piped / Invidious mirrors (helps if datacenter IP is rate-limited)
-  for (const mirror of DEFAULT_PIPED_MIRRORS) {
-    const res = await resolveViaPiped(mirror, videoId);
-    if (res) {
-      setCached(videoId, res);
-      return res;
-    }
-  }
-
-  for (const mirror of DEFAULT_INVIDIOUS_MIRRORS) {
-    const res = await resolveViaInvidious(mirror, videoId);
-    if (res) {
-      setCached(videoId, res);
-      return res;
-    }
+  // 2. JioSaavn 320kbps AAC CDN smart-match fallback (reliable on cloud datacenter IPs like Render)
+  const saavnRes = await resolveViaJioSaavn(hint);
+  if (saavnRes) {
+    setCached(videoId, saavnRes);
+    return saavnRes;
   }
 
   return null;
