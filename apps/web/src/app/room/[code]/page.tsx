@@ -8,6 +8,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  BatteryCharging,
   Bot,
   Check,
   ChevronDown,
@@ -59,6 +60,7 @@ import {
   type WrappedSummary,
 } from "@vibequeue/shared";
 import { YouTubePlayer } from "@/components/YouTubePlayer";
+import { AudioPlayer } from "@/components/AudioPlayer";
 import { AddSongPanel } from "@/components/AddSongPanel";
 import { QrInviteModal } from "@/components/QrInviteModal";
 import {
@@ -97,6 +99,22 @@ export default function RoomPage() {
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showMobileExtras, setShowMobileExtras] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [backgroundAudioMode, setBackgroundAudioMode] = useState(false);
+  const [audioFallbackVideoId, setAudioFallbackVideoId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("vq_bg_audio");
+    if (saved === "1") setBackgroundAudioMode(true);
+  }, []);
+
+  const toggleBackgroundAudio = () => {
+    setBackgroundAudioMode((prev) => {
+      const next = !prev;
+      localStorage.setItem("vq_bg_audio", next ? "1" : "0");
+      if (next) setAudioFallbackVideoId(null);
+      return next;
+    });
+  };
   const [rightTab, setRightTab] = useState<"queue" | "lyrics" | "chat" | "history">("queue");
   const rightTabRef = useRef(rightTab);
   rightTabRef.current = rightTab;
@@ -1437,6 +1455,25 @@ export default function RoomPage() {
                   {hasLocalPlayer && (
                     <button
                       type="button"
+                      onClick={toggleBackgroundAudio}
+                      className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                        backgroundAudioMode && audioFallbackVideoId !== nowPlaying.youtubeVideoId
+                          ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                          : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                      }`}
+                      title="Background Audio (Battery Saver): plays native audio stream with screen off"
+                    >
+                      <BatteryCharging className="h-3.5 w-3.5" />
+                      <span>
+                        {backgroundAudioMode && audioFallbackVideoId !== nowPlaying.youtubeVideoId
+                          ? "Bg Audio"
+                          : "Audio"}
+                      </span>
+                    </button>
+                  )}
+                  {hasLocalPlayer && (
+                    <button
+                      type="button"
                       onClick={() => setIsMuted((m) => !m)}
                       className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                         isMuted
@@ -1513,34 +1550,69 @@ export default function RoomPage() {
               <>
                 <div className="flex flex-col gap-3 sm:gap-4">
                   {isAdmin || playbackMode === "SYNCED" ? (
-                    <YouTubePlayer
-                      key={isAdmin ? "host" : "synced_guest"}
-                      mode={isAdmin ? "host" : "synced_guest"}
-                      fullWidth
-                      videoId={nowPlaying.youtubeVideoId}
-                      trackTitle={nowPlaying.title}
-                      trackArtist={nowPlaying.channelName}
-                      trackThumbnail={nowPlaying.thumbnailUrl}
-                      isPlaying={isPlaying}
-                      offsetSec={snapshot.playback.offsetSec}
-                      startedAtServerMs={snapshot.playback.startedAtServerMs}
-                      serverTimeOffsetMs={serverTimeOffsetMs}
-                      skipSegments={nowPlaying.skipSegments}
-                      sponsorBlockEnabled={settings.sponsorBlockEnabled}
-                      smoothFadeEnabled={settings.smoothFadeEnabled}
-                      muted={isMuted}
-                      onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
-                      onSkip={isAdmin ? () => handlePlaybackControl("skip") : undefined}
-                      onError={isAdmin ? handlePlayerError : undefined}
-                      onPlayStateChange={
-                        isAdmin
-                          ? (playing, currentTimeSec) =>
-                              handlePlaybackControl(playing ? "play" : "pause", currentTimeSec)
-                          : undefined
-                      }
-                      onSponsorSkip={handleSponsorSkip}
-                      onTimeUpdate={(t) => setElapsedSec(t)}
-                    />
+                    backgroundAudioMode && audioFallbackVideoId !== nowPlaying.youtubeVideoId ? (
+                      <AudioPlayer
+                        key={`${isAdmin ? "host" : "synced_guest"}_audio`}
+                        mode={isAdmin ? "host" : "synced_guest"}
+                        videoId={nowPlaying.youtubeVideoId}
+                        trackTitle={nowPlaying.title}
+                        trackArtist={nowPlaying.channelName}
+                        trackThumbnail={nowPlaying.thumbnailUrl}
+                        durationSec={nowPlaying.durationSec}
+                        isPlaying={isPlaying}
+                        offsetSec={snapshot.playback.offsetSec}
+                        startedAtServerMs={snapshot.playback.startedAtServerMs}
+                        serverTimeOffsetMs={serverTimeOffsetMs}
+                        skipSegments={nowPlaying.skipSegments}
+                        sponsorBlockEnabled={settings.sponsorBlockEnabled}
+                        smoothFadeEnabled={settings.smoothFadeEnabled}
+                        muted={isMuted}
+                        onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
+                        onSkip={isAdmin ? () => handlePlaybackControl("skip") : undefined}
+                        onPlayStateChange={
+                          isAdmin
+                            ? (playing, currentTimeSec) =>
+                                handlePlaybackControl(playing ? "play" : "pause", currentTimeSec)
+                            : undefined
+                        }
+                        onSponsorSkip={handleSponsorSkip}
+                        onTimeUpdate={(t) => setElapsedSec(t)}
+                        onSwitchToVideo={toggleBackgroundAudio}
+                        onFallbackToVideo={(reason) => {
+                          setAudioFallbackVideoId(nowPlaying.youtubeVideoId);
+                          showTransientNotice(reason);
+                        }}
+                      />
+                    ) : (
+                      <YouTubePlayer
+                        key={isAdmin ? "host" : "synced_guest"}
+                        mode={isAdmin ? "host" : "synced_guest"}
+                        fullWidth
+                        videoId={nowPlaying.youtubeVideoId}
+                        trackTitle={nowPlaying.title}
+                        trackArtist={nowPlaying.channelName}
+                        trackThumbnail={nowPlaying.thumbnailUrl}
+                        isPlaying={isPlaying}
+                        offsetSec={snapshot.playback.offsetSec}
+                        startedAtServerMs={snapshot.playback.startedAtServerMs}
+                        serverTimeOffsetMs={serverTimeOffsetMs}
+                        skipSegments={nowPlaying.skipSegments}
+                        sponsorBlockEnabled={settings.sponsorBlockEnabled}
+                        smoothFadeEnabled={settings.smoothFadeEnabled}
+                        muted={isMuted}
+                        onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
+                        onSkip={isAdmin ? () => handlePlaybackControl("skip") : undefined}
+                        onError={isAdmin ? handlePlayerError : undefined}
+                        onPlayStateChange={
+                          isAdmin
+                            ? (playing, currentTimeSec) =>
+                                handlePlaybackControl(playing ? "play" : "pause", currentTimeSec)
+                            : undefined
+                        }
+                        onSponsorSkip={handleSponsorSkip}
+                        onTimeUpdate={(t) => setElapsedSec(t)}
+                      />
+                    )
                   ) : (
                     <img
                       src={nowPlaying.thumbnailUrl}
@@ -1569,7 +1641,14 @@ export default function RoomPage() {
                     )}
 
                     {durationSec > 0 && (
-                      <div className={`${hasLocalPlayer ? "hidden sm:block" : "block"} mt-3 sm:mt-4`}>
+                      <div
+                        className={`${
+                          hasLocalPlayer &&
+                          !(backgroundAudioMode && audioFallbackVideoId !== nowPlaying.youtubeVideoId)
+                            ? "hidden sm:block"
+                            : "block"
+                        } mt-3 sm:mt-4`}
+                      >
                         <div
                           onClick={handleSeekClick}
                           className={`h-2 w-full overflow-hidden rounded-full bg-zinc-800 ${
