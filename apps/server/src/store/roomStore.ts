@@ -5,7 +5,6 @@ import {
   formatDuration,
   getMoodPresetById,
   getYouTubeThumbnail,
-  MOOD_PRESETS,
   sortQueue,
   type ChatMessage,
   type Participant,
@@ -23,9 +22,9 @@ import {
 import {
   fetchYouTubePlaylistVideos,
   fetchYouTubeVideoDetails,
-  searchYouTube,
 } from "../services/youtube.js";
 import { fetchSkipSegments } from "../services/sponsorblock.js";
+import { getAutoDjRecommendations } from "../services/autodj.js";
 import type { PostgresPersistence } from "../db/postgres.js";
 
 const ORIGINAL_HOST_RECLAIM_MS = 15 * 60 * 1000; // 15 minutes
@@ -982,49 +981,30 @@ export class RoomStore {
 
     state.autoDjInFlight = true;
     try {
-      const seenIds = new Set<string>([
-        ...state.history.map((i) => i.youtubeVideoId),
-        ...state.queue.map((i) => i.youtubeVideoId),
-        ...(state.playback.nowPlaying ? [state.playback.nowPlaying.youtubeVideoId] : []),
-      ]);
-
-      const seedCandidates = [
-        ...state.history.filter((t) => !t.isAutoDj),
-        ...(state.playback.nowPlaying ? [state.playback.nowPlaying] : []),
-      ].sort((a, b) => b.netVotes - a.netVotes);
-
-      const seed = seedCandidates[0];
-      const picks: Array<{ videoId: string; title: string; channelName: string; thumbnailUrl: string; durationSec: number }> = [];
-
-      if (seed) {
-        const searchQuery = `${seed.channelName} songs`;
-        const searchRes = await searchYouTube(searchQuery);
-        for (const r of searchRes.results) {
-          if (picks.length >= 2) break;
-          if (seenIds.has(r.videoId)) continue;
-          seenIds.add(r.videoId);
-          picks.push(r);
-        }
-      }
-
-      // Fallback to curated Mood Presets if API key is missing or search returned < 2 tracks
-      if (picks.length < 2) {
-        const pool = MOOD_PRESETS.flatMap((p) => p.tracks);
-        for (const track of pool) {
-          if (picks.length >= 2) break;
-          if (seenIds.has(track.youtubeVideoId)) continue;
-          seenIds.add(track.youtubeVideoId);
-          picks.push({
-            videoId: track.youtubeVideoId,
-            title: track.title,
-            channelName: track.channelName,
-            thumbnailUrl: getYouTubeThumbnail(track.youtubeVideoId),
-            durationSec: track.durationSec,
-          });
-        }
-      }
+      const picks = await getAutoDjRecommendations({
+        history: state.history,
+        queue: state.queue,
+        nowPlaying: state.playback.nowPlaying,
+        maxSongDurationSec: state.room.settings.maxSongDurationSec,
+        count: 2,
+      });
 
       if (picks.length === 0) return null;
+
+      // Fetch SponsorBlock segments in parallel before mutating room state
+      const skipSegmentsList = await Promise.all(
+        picks.map((p) => fetchSkipSegments(p.videoId))
+      );
+
+      // Re-verify room state after async network calls (room may have ended,
+      // Auto-DJ may have been disabled, or a guest may have added a song meanwhile)
+      if (
+        state.room.status !== "ACTIVE" ||
+        !state.room.settings.autoDjEnabled ||
+        state.queue.length > 0
+      ) {
+        return null;
+      }
 
       const added: QueueItem[] = [];
       let startedPlaying = false;
@@ -1032,7 +1012,7 @@ export class RoomStore {
 
       for (let i = 0; i < picks.length; i++) {
         const p = picks[i];
-        const skipSegments = await fetchSkipSegments(p.videoId);
+        const skipSegments = skipSegmentsList[i];
         const item: QueueItem = {
           id: crypto.randomUUID(),
           roomId: state.room.id,
@@ -1044,6 +1024,7 @@ export class RoomStore {
           skipSegments,
           addedByParticipantId: state.room.hostParticipantId,
           addedByNickname: "Auto-DJ",
+          dedication: p.reason,
           isAutoDj: true,
           status: "QUEUED",
           netVotes: 0,

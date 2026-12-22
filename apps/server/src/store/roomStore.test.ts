@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { RoomStore } from "./roomStore.js";
 import { parseIso8601Duration } from "../services/youtube.js";
 import { cleanTrackQuery, parseLrc } from "../services/lyrics.js";
+import { normalizeTrackTitle } from "../services/autodj.js";
 
 // Mock external YouTube & SponsorBlock HTTP calls for deterministic unit tests
 vi.mock("../services/youtube.js", async (importOriginal) => {
@@ -257,7 +258,7 @@ describe("RoomStore core logic", () => {
       expect(masked?.addedByNickname).toBe("Mystery DJ");
     }
 
-    // Auto-DJ Filler queues 2 tracks when queue empties
+    // Auto-DJ Filler queues 2 diverse tracks with reason attribution when queue empties
     const autoState = store.getRoom(room.code)!;
     autoState.queue = [];
     store.updateSettings(room.code, alice.id, { settings: { autoDjEnabled: true } });
@@ -265,6 +266,12 @@ describe("RoomStore core logic", () => {
     expect(filled).not.toBeNull();
     expect(filled!.added.length).toBe(2);
     expect(filled!.added.every((t) => t.isAutoDj)).toBe(true);
+    expect(filled!.added.every((t) => Boolean(t.dedication))).toBe(true);
+    expect(filled!.added[0].channelName).not.toBe(filled!.added[1].channelName);
+    expect(normalizeTrackTitle("Linkin Park - Numb (Official Video)")).toBe(
+      normalizeTrackTitle("Linkin Park - Numb [Lyrics]")
+    );
+    expect(normalizeTrackTitle("साजन रे (Official Video)")).toBe("साजन रे");
   });
 
   it("cleans track titles and parses synced LRC lyrics", () => {
