@@ -207,7 +207,13 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       if (res.participant.nickname !== "TV Display") {
         emitActivity(code, `👋 ${res.participant.nickname} joined the room`);
       }
-      if (res.autoClaimedHost) {
+      if (res.reclaimedHost) {
+        io.to(code).emit("room:host_status", {
+          hostConnected: true,
+          transferredToNickname: res.participant.nickname,
+        });
+        emitActivity(code, `👑 ${res.participant.nickname} returned and reclaimed Host`);
+      } else if (res.autoClaimedHost) {
         io.to(code).emit("room:host_status", {
           hostConnected: true,
           transferredToNickname: res.participant.nickname,
@@ -587,24 +593,7 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
           participantSockets.delete(activeParticipantId);
         }
         const code = activeRoomCode;
-        const result = store.setDisconnected(code, activeParticipantId, () => {
-          const transferred = store.autoTransferHost(code);
-          if (transferred) {
-            io.to(code).emit("room:participants", {
-              participants: [...transferred.state.participants.values()],
-            });
-            io.to(code).emit("room:host_status", {
-              hostConnected: true,
-              transferredToNickname: transferred.newHost.nickname,
-            });
-            emitActivity(
-              code,
-              `👑 Host timed out — ${transferred.newHost.nickname} is now the Host`
-            );
-          } else {
-            io.to(code).emit("room:host_status", { hostConnected: false });
-          }
-        });
+        const result = store.setDisconnected(code, activeParticipantId);
         if (result) {
           const leftUser = result.state.participants.get(activeParticipantId);
           if (leftUser && leftUser.nickname !== "TV Display") {
@@ -613,10 +602,18 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
           io.to(code).emit("room:participants", {
             participants: [...result.state.participants.values()],
           });
-          if (result.isHost) {
+          if (result.transferredTo) {
+            io.to(code).emit("room:host_status", {
+              hostConnected: true,
+              transferredToNickname: result.transferredTo.nickname,
+            });
+            emitActivity(
+              code,
+              `👑 ${result.transferredTo.nickname} is now the Host (original host can reclaim within 15m)`
+            );
+          } else if (result.isHost) {
             io.to(code).emit("room:host_status", {
               hostConnected: false,
-              graceEndsAtMs: result.graceEndsAtMs,
             });
           }
           if (result.playbackPaused) {

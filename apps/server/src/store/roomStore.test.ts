@@ -277,7 +277,7 @@ describe("RoomStore core logic", () => {
     expect(lines[1]).toEqual({ timeSec: 16, text: "Is this just fantasy?" });
   });
 
-  it("auto-transfers Host after disconnect timeout, prioritizing connected Co-Host then earliest Guest", () => {
+  it("immediately transfers Host on disconnect (Co-Host first, then Guest) and lets original Host reclaim within 15 minutes", () => {
     const { room, host, hostToken } = store.createRoom("Auto Transfer", "OriginalHost");
     store.joinRoom(room.code, "OriginalHost", hostToken);
     const g1 = store.joinRoom(room.code, "GuestOne");
@@ -287,20 +287,33 @@ describe("RoomStore core logic", () => {
     // Promote GuestTwo to CO_HOST
     store.setParticipantRole(room.code, host.id, g2.participant.id, "promote_cohost");
 
-    // Host disconnects -> autoTransferHost should pick GuestTwo (CO_HOST) over GuestOne
-    store.setDisconnected(room.code, host.id);
-    const t1 = store.autoTransferHost(room.code);
-    expect(t1).not.toBeNull();
-    expect(t1!.newHost.id).toBe(g2.participant.id);
-    expect(t1!.state.room.hostParticipantId).toBe(g2.participant.id);
-    expect(t1!.state.participants.get(host.id)?.role).toBe("CO_HOST");
+    // OriginalHost disconnects -> GuestTwo (CO_HOST) is IMMEDIATELY promoted to Host
+    const d1 = store.setDisconnected(room.code, host.id);
+    expect(d1?.transferredTo?.id).toBe(g2.participant.id);
+    expect(store.getRoom(room.code)!.room.hostParticipantId).toBe(g2.participant.id);
+    expect(store.getRoom(room.code)!.participants.get(host.id)?.role).toBe("CO_HOST");
 
-    // Now GuestTwo disconnects -> no other CO_HOST is connected, so GuestOne (earliest Guest) becomes Host
-    store.setDisconnected(room.code, g2.participant.id);
-    const t2 = store.autoTransferHost(room.code);
-    expect(t2).not.toBeNull();
-    expect(t2!.newHost.id).toBe(g1.participant.id);
-    expect(t2!.state.room.hostParticipantId).toBe(g1.participant.id);
+    // OriginalHost reconnects within 15 minutes -> automatically reclaims Host!
+    const reclaimed = store.joinRoom(room.code, "OriginalHost", hostToken);
+    expect("error" in reclaimed).toBe(false);
+    if (!("error" in reclaimed)) {
+      expect(reclaimed.reclaimedHost).toBe(true);
+      expect(reclaimed.participant.role).toBe("ADMIN");
+      expect(store.getRoom(room.code)!.room.hostParticipantId).toBe(host.id);
+      expect(store.getRoom(room.code)!.participants.get(g2.participant.id)?.role).toBe("CO_HOST");
+    }
+
+    // If OriginalHost disconnects again and >15 minutes pass, new Host keeps Host
+    store.setDisconnected(room.code, host.id);
+    const state = store.getRoom(room.code)!;
+    state.originalHostReclaimUntilMs = Date.now() - 1000; // simulate >15m elapsed
+    const lateReturn = store.joinRoom(room.code, "OriginalHost", hostToken);
+    expect("error" in lateReturn).toBe(false);
+    if (!("error" in lateReturn)) {
+      expect(lateReturn.reclaimedHost).toBe(false);
+      expect(lateReturn.participant.role).toBe("CO_HOST");
+      expect(store.getRoom(room.code)!.room.hostParticipantId).toBe(g2.participant.id);
+    }
   });
 
   it("auto-claims Host when joining an abandoned room and auto-ends empty rooms after timeout", () => {

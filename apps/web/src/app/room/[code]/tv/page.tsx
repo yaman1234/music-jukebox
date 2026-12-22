@@ -208,7 +208,7 @@ export default function TvDisplayPage() {
     .sort((a, b) => b.karmaScore - a.karmaScore)[0];
 
   return (
-    <main className="relative flex h-screen max-h-screen flex-col justify-between gap-4 overflow-hidden bg-gradient-to-br from-zinc-950 via-violet-950/30 to-zinc-950 p-5 lg:p-7">
+    <main className="fixed inset-0 flex h-dvh w-screen flex-col justify-between gap-3 overflow-hidden bg-gradient-to-br from-zinc-950 via-violet-950/30 to-zinc-950 p-4 lg:p-6">
       {/* Subtle blurred album-art backdrop */}
       {nowPlaying && (
         <div
@@ -220,27 +220,19 @@ export default function TvDisplayPage() {
       {/* Top Bar */}
       <header className="relative z-10 flex shrink-0 items-center justify-between gap-4">
         <div className="min-w-0">
-          <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-600/25 text-violet-300 ring-1 ring-violet-500/40">
-              <Music2 className="h-5 w-5" />
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-violet-600/25 text-violet-300 ring-1 ring-violet-500/40">
+              <Music2 className="h-4 w-4" />
             </span>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-violet-400">
-                VibeQueue · Party Display
-              </p>
-              <h1 className="truncate text-2xl font-bold tracking-tight lg:text-3xl">
-                {snapshot.room.name}
-              </h1>
-            </div>
-          </div>
-
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <span className="flex items-center gap-1.5 rounded-full bg-zinc-900/80 px-3 py-1 text-xs font-medium text-zinc-200 ring-1 ring-zinc-800">
-              <Users className="h-3.5 w-3.5 text-emerald-400" /> {onlineCount} in room
+            <h1 className="truncate text-xl font-bold tracking-tight lg:text-2xl">
+              {snapshot.room.name}
+            </h1>
+            <span className="flex items-center gap-1.5 rounded-full bg-zinc-900/80 px-2.5 py-1 text-xs font-medium text-zinc-200 ring-1 ring-zinc-800">
+              <Users className="h-3.5 w-3.5 text-emerald-400" /> {onlineCount}
             </span>
             {topDj && (
-              <span className="flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
-                <Crown className="h-3.5 w-3.5" /> Top DJ: {topDj.nickname} ({topDj.karmaScore})
+              <span className="flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
+                <Crown className="h-3.5 w-3.5" /> {topDj.nickname} ({topDj.karmaScore})
               </span>
             )}
             <button
@@ -259,44 +251,42 @@ export default function TvDisplayPage() {
         </div>
 
         {/* Compact Corner QR Code */}
-        <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-zinc-800/90 bg-zinc-900/85 p-3 backdrop-blur-md">
+        <div className="flex shrink-0 items-center gap-2.5 rounded-xl border border-zinc-800/90 bg-zinc-900/85 px-3 py-2 backdrop-blur-md">
           {joinUrl && (
-            <div className="rounded-xl bg-white p-1.5">
-              <QRCodeSVG value={joinUrl} size={76} level="M" />
+            <div className="rounded-lg bg-white p-1">
+              <QRCodeSVG value={joinUrl} size={60} level="M" />
             </div>
           )}
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-widest text-violet-400">
               Scan to Join
             </p>
-            <p className="mt-0.5 font-mono text-xl font-bold tracking-wider text-white">
-              {roomCode}
-            </p>
-            <p className="text-[11px] text-zinc-400">No login needed</p>
+            <p className="font-mono text-lg font-bold tracking-wider text-white">{roomCode}</p>
+            <p className="text-[10px] text-zinc-400">No login needed</p>
           </div>
         </div>
       </header>
 
       {/* Floating Mystery Reveal Toast (does not shift layout) */}
       {mysteryBanner && (
-        <div className="pointer-events-none absolute left-1/2 top-24 z-30 -translate-x-1/2 rounded-full border border-fuchsia-500/50 bg-zinc-950/90 px-5 py-2 text-center text-sm font-semibold text-fuchsia-200 shadow-2xl backdrop-blur-md">
+        <div className="pointer-events-none absolute left-1/2 top-20 z-30 -translate-x-1/2 rounded-full border border-fuchsia-500/50 bg-zinc-950/90 px-5 py-2 text-center text-sm font-semibold text-fuchsia-200 shadow-2xl backdrop-blur-md">
           {mysteryBanner}
         </div>
       )}
 
       {/* Center Stage: Fits inside remaining viewport height without scrolling */}
-      <section className="relative z-10 flex min-h-0 flex-1 items-center">
+      <section className="relative z-10 flex min-h-0 flex-1 items-center overflow-hidden">
         {nowPlaying ? (
           <div
-            className={`grid w-full items-center gap-6 ${
+            className={`grid h-full w-full items-center gap-5 ${
               showLyrics
-                ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]"
-                : "lg:grid-cols-[auto_minmax(0,1fr)]"
+                ? "grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]"
+                : "grid-cols-1 md:grid-cols-[auto_minmax(0,1fr)]"
             }`}
           >
             <div
-              className={`flex min-w-0 items-center gap-6 ${
-                showLyrics ? "flex-col items-start gap-4" : "flex-col lg:flex-row"
+              className={`flex min-w-0 items-center gap-5 ${
+                showLyrics ? "flex-col items-start gap-3" : "flex-row"
               }`}
             >
               <img
@@ -304,13 +294,13 @@ export default function TvDisplayPage() {
                 alt={nowPlaying.title}
                 className={`aspect-video rounded-2xl object-cover shadow-2xl ring-1 ring-white/10 ${
                   showLyrics
-                    ? "max-h-[26vh] w-auto max-w-full"
-                    : "max-h-[42vh] w-auto max-w-full lg:max-w-[44vw]"
+                    ? "max-h-[24vh] w-auto max-w-full"
+                    : "max-h-[38vh] w-auto max-w-[42vw]"
                 }`}
               />
               <div className="min-w-0 flex-1">
-                <div className="mb-2 flex items-center gap-2">
-                  <span className="rounded-full bg-violet-600/25 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-widest text-violet-300 ring-1 ring-violet-500/40">
+                <div className="mb-1.5 flex items-center gap-2">
+                  <span className="rounded-full bg-violet-600/25 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-violet-300 ring-1 ring-violet-500/40">
                     Now Playing
                   </span>
                   <span className="text-xs text-zinc-400">
@@ -319,15 +309,15 @@ export default function TvDisplayPage() {
                 </div>
                 <h2
                   className={`line-clamp-2 font-extrabold tracking-tight text-white ${
-                    showLyrics ? "text-2xl lg:text-3xl" : "text-2xl lg:text-4xl"
+                    showLyrics ? "text-xl lg:text-2xl" : "text-2xl lg:text-4xl"
                   }`}
                 >
                   {nowPlaying.title}
                 </h2>
-                <p className="mt-1.5 truncate text-base text-zinc-300 lg:text-lg">
+                <p className="mt-1 truncate text-sm text-zinc-300 lg:text-base">
                   {nowPlaying.channelName}
                 </p>
-                <p className="mt-1 text-xs text-zinc-400">
+                <p className="mt-0.5 text-xs text-zinc-400">
                   {nowPlaying.isAutoDj ? (
                     <span className="font-semibold text-violet-300">🤖 Auto-DJ Filler</span>
                   ) : (
@@ -348,14 +338,14 @@ export default function TvDisplayPage() {
                 )}
 
                 {durationSec > 0 && (
-                  <div className="mt-4 max-w-xl">
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800/90">
+                  <div className="mt-3 max-w-xl">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800/90">
                       <div
                         className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500 transition-all duration-300"
                         style={{ width: `${progressPct}%` }}
                       />
                     </div>
-                    <div className="mt-1 flex justify-between font-mono text-xs text-zinc-400">
+                    <div className="mt-1 flex justify-between font-mono text-[11px] text-zinc-400">
                       <span>{formatDuration(elapsedSec)}</span>
                       <span>{formatDuration(durationSec)}</span>
                     </div>
@@ -377,10 +367,10 @@ export default function TvDisplayPage() {
           </div>
         ) : (
           <div className="mx-auto text-center">
-            <h2 className="text-3xl font-bold text-zinc-200 lg:text-4xl">
+            <h2 className="text-2xl font-bold text-zinc-200 lg:text-4xl">
               Waiting for the next track...
             </h2>
-            <p className="mt-2 text-base text-zinc-400">
+            <p className="mt-2 text-sm text-zinc-400 lg:text-base">
               Scan the QR code in the corner to add songs and vote them up!
             </p>
           </div>
@@ -389,37 +379,39 @@ export default function TvDisplayPage() {
 
       {/* Bottom: Compact Top 3 Up Next Ticker */}
       <footer className="relative z-10 shrink-0">
-        <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
           Up Next — Highest Votes Play Next
         </p>
         {upNextTop3.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-900/40 px-4 py-3 text-xs text-zinc-400">
+          <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-900/40 px-4 py-2.5 text-xs text-zinc-400">
             Queue is empty — scan the QR code to add the next song!
           </div>
         ) : (
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid grid-cols-3 gap-2.5">
             {upNextTop3.map((item, idx) => (
               <div
                 key={item.id}
-                className={`flex items-center gap-3 rounded-xl border p-2.5 backdrop-blur-md ${
+                className={`flex items-center gap-2.5 rounded-xl border p-2 backdrop-blur-md ${
                   idx === 0
                     ? "border-violet-500/40 bg-violet-950/35"
                     : "border-zinc-800/90 bg-zinc-900/70"
                 }`}
               >
-                <span className="font-mono text-sm font-bold text-violet-400">#{idx + 2}</span>
+                <span className="font-mono text-xs font-bold text-violet-400">#{idx + 2}</span>
                 <img
                   src={item.thumbnailUrl}
                   alt={item.title}
-                  className="h-11 w-20 shrink-0 rounded-lg object-cover"
+                  className="h-10 w-16 shrink-0 rounded-lg object-cover"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-white">{item.title}</p>
-                  <p className="truncate text-xs text-zinc-400">{item.addedByNickname}</p>
+                  <p className="truncate text-xs font-semibold text-white lg:text-sm">
+                    {item.title}
+                  </p>
+                  <p className="truncate text-[11px] text-zinc-400">{item.addedByNickname}</p>
                 </div>
-                <div className="rounded-lg bg-zinc-950/80 px-2.5 py-1 text-center ring-1 ring-zinc-800">
-                  <p className="font-mono text-sm font-bold text-emerald-400">{item.netVotes}</p>
-                  <p className="text-[9px] uppercase text-zinc-500">votes</p>
+                <div className="rounded-lg bg-zinc-950/80 px-2 py-1 text-center ring-1 ring-zinc-800">
+                  <p className="font-mono text-xs font-bold text-emerald-400">{item.netVotes}</p>
+                  <p className="text-[8px] uppercase text-zinc-500">votes</p>
                 </div>
               </div>
             ))}

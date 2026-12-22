@@ -196,9 +196,7 @@ export default function RoomPage() {
       socket.on("room:host_status", ({ hostConnected: connected, transferredToNickname }) => {
         setHostConnected(connected);
         if (transferredToNickname) {
-          showTransientNotice(
-            `👑 Host timed out — ${transferredToNickname} has been automatically promoted to Host!`
-          );
+          showTransientNotice(`👑 ${transferredToNickname} is now the Host!`);
         }
       });
 
@@ -1241,9 +1239,7 @@ export default function RoomPage() {
       {!hostConnected && !isAdmin && (
         <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200">
           <WifiOff className="h-4 w-4 shrink-0" />
-          <span>
-            Host disconnected — room stays open for a 5-minute grace period while they reconnect.
-          </span>
+          <span>Host is currently offline — waiting for a host to connect.</span>
         </div>
       )}
 

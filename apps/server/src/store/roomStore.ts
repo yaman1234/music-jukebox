@@ -28,7 +28,7 @@ import {
 import { fetchSkipSegments } from "../services/sponsorblock.js";
 import type { PostgresPersistence } from "../db/postgres.js";
 
-const HOST_RECONNECT_GRACE_MS = 5 * 60 * 1000; // 5 minutes
+const ORIGINAL_HOST_RECLAIM_MS = 15 * 60 * 1000; // 15 minutes
 const EMPTY_ROOM_CLEANUP_MS = 15 * 60 * 1000; // 15 minutes
 const NEW_ROOM_VISIBILITY_GRACE_MS = 60 * 1000; // 60 seconds for initial host socket connect
 
@@ -52,8 +52,8 @@ interface InternalRoomState {
   chatMessages: ChatMessage[];
   playback: PlaybackState;
   skipVotes: Map<string, "skip" | "keep">;
-  hostGraceEndsAtMs?: number;
-  hostDisconnectTimer?: NodeJS.Timeout;
+  originalHostId?: string;
+  originalHostReclaimUntilMs?: number;
   emptySinceMs?: number;
   autoDjInFlight?: boolean;
 }
@@ -250,6 +250,7 @@ export class RoomStore {
         participant: Participant;
         guestToken: string;
         autoClaimedHost?: boolean;
+        reclaimedHost?: boolean;
       }
     | { error: string } {
     const state = this.getRoom(code);
@@ -257,39 +258,31 @@ export class RoomStore {
     if (state.room.status === "ENDED") return { error: "This room has already ended" };
 
     const cleanNick = nickname.trim().slice(0, 32);
-    const othersOnlineBeforeJoin = [...state.participants.values()].filter(
-      (p) => p.isConnected
-    ).length;
 
-    const maybeAutoClaimHost = (participant: Participant, tokenHash: string): boolean => {
-      if (participant.role === "ADMIN" || participant.nickname === "TV Display") return false;
+    const promoteToHost = (participant: Participant, tokenHash: string) => {
       const currentHost = state.participants.get(state.room.hostParticipantId);
-      if (currentHost?.isConnected) return false;
-
-      const roomAgeMs = Date.now() - new Date(state.room.createdAt).getTime();
-      const graceExpired =
-        !state.hostDisconnectTimer &&
-        (!state.hostGraceEndsAtMs || Date.now() >= state.hostGraceEndsAtMs);
-      const isAbandoned =
-        (othersOnlineBeforeJoin === 0 && (roomAgeMs > 30_000 || Boolean(state.hostGraceEndsAtMs))) ||
-        graceExpired;
-
-      if (!isAbandoned) return false;
-
-      if (currentHost) {
+      if (currentHost && currentHost.id !== participant.id) {
         currentHost.role = "CO_HOST";
         const oldHash = state.participantIdToTokenHash.get(currentHost.id);
         if (oldHash) this.db?.saveParticipant(currentHost, oldHash);
       }
       participant.role = "ADMIN";
       state.room.hostParticipantId = participant.id;
-      state.hostGraceEndsAtMs = undefined;
-      if (state.hostDisconnectTimer) {
-        clearTimeout(state.hostDisconnectTimer);
-        state.hostDisconnectTimer = undefined;
-      }
       this.db?.saveParticipant(participant, tokenHash);
       this.db?.saveRoom(state.room, state.passcodeHash);
+    };
+
+    const maybeAutoClaimHost = (participant: Participant, tokenHash: string): boolean => {
+      if (participant.role === "ADMIN" || participant.nickname === "TV Display") return false;
+      const currentHost = state.participants.get(state.room.hostParticipantId);
+      if (currentHost?.isConnected) return false;
+
+      // Remember original host for 15-minute reclaim window if not already set
+      if (!state.originalHostId && currentHost) {
+        state.originalHostId = currentHost.id;
+        state.originalHostReclaimUntilMs = Date.now() + ORIGINAL_HOST_RECLAIM_MS;
+      }
+      promoteToHost(participant, tokenHash);
       return true;
     };
 
@@ -305,14 +298,36 @@ export class RoomStore {
           existing.isConnected = true;
           state.emptySinceMs = undefined;
           if (cleanNick) existing.nickname = cleanNick;
-          if (existing.role === "ADMIN" && state.hostDisconnectTimer) {
-            clearTimeout(state.hostDisconnectTimer);
-            state.hostDisconnectTimer = undefined;
-            state.hostGraceEndsAtMs = undefined;
+
+          // If the original Host returns within 15 minutes, restore them as Host
+          let reclaimedHost = false;
+          if (
+            state.originalHostId === existing.id &&
+            state.originalHostReclaimUntilMs &&
+            Date.now() <= state.originalHostReclaimUntilMs
+          ) {
+            if (existing.role !== "ADMIN") {
+              promoteToHost(existing, existingHash);
+              reclaimedHost = true;
+            }
+            state.originalHostId = undefined;
+            state.originalHostReclaimUntilMs = undefined;
+          } else if (existing.role === "ADMIN") {
+            state.originalHostId = undefined;
+            state.originalHostReclaimUntilMs = undefined;
           }
-          const autoClaimedHost = maybeAutoClaimHost(existing, existingHash);
+
+          const autoClaimedHost = reclaimedHost
+            ? false
+            : maybeAutoClaimHost(existing, existingHash);
           this.db?.saveParticipant(existing, existingHash);
-          return { state, participant: existing, guestToken: existingToken, autoClaimedHost };
+          return {
+            state,
+            participant: existing,
+            guestToken: existingToken,
+            autoClaimedHost,
+            reclaimedHost,
+          };
         }
       }
     }
@@ -353,9 +368,15 @@ export class RoomStore {
 
   setDisconnected(
     code: string,
-    participantId: string,
-    onGraceExpired?: () => void
-  ): { state: InternalRoomState; isHost: boolean; graceEndsAtMs?: number; playbackPaused: boolean } | undefined {
+    participantId: string
+  ):
+    | {
+        state: InternalRoomState;
+        isHost: boolean;
+        transferredTo?: Participant;
+        playbackPaused: boolean;
+      }
+    | undefined {
     const state = this.getRoom(code);
     if (!state) return undefined;
     const p = state.participants.get(participantId);
@@ -363,32 +384,35 @@ export class RoomStore {
 
     const isHost = p?.role === "ADMIN";
     let playbackPaused = false;
-    let graceEndsAtMs: number | undefined;
+    let transferredTo: Participant | undefined;
 
     if (isHost && state.room.status === "ACTIVE") {
-      if (
+      // Preserve the original host's 15-minute reclaim window (unless a previous original host's window is still active)
+      const nowMs = Date.now();
+      const reclaimActive =
+        Boolean(state.originalHostId) &&
+        Boolean(state.originalHostReclaimUntilMs) &&
+        nowMs <= state.originalHostReclaimUntilMs!;
+      if (!reclaimActive && p) {
+        state.originalHostId = p.id;
+        state.originalHostReclaimUntilMs = nowMs + ORIGINAL_HOST_RECLAIM_MS;
+      }
+
+      // Immediately transfer Host to a connected Co-Host or earliest connected Guest
+      const transferred = this.autoTransferHost(code);
+      if (transferred) {
+        transferredTo = transferred.newHost;
+      } else if (
         state.playback.isPlaying &&
         state.room.playbackMode === "HOST_ONLY" &&
         !state.room.settings.keepPlayingWhenEmpty
       ) {
-        const nowMs = Date.now();
         state.playback.offsetSec =
           state.playback.offsetSec + (nowMs - state.playback.startedAtServerMs) / 1000;
         state.playback.isPlaying = false;
         state.playback.startedAtServerMs = nowMs;
         playbackPaused = true;
       }
-
-      graceEndsAtMs = Date.now() + HOST_RECONNECT_GRACE_MS;
-      state.hostGraceEndsAtMs = graceEndsAtMs;
-      if (state.hostDisconnectTimer) clearTimeout(state.hostDisconnectTimer);
-      state.hostDisconnectTimer = setTimeout(() => {
-        state.hostDisconnectTimer = undefined;
-        const host = state.participants.get(state.room.hostParticipantId);
-        if (host && !host.isConnected && state.room.status === "ACTIVE") {
-          onGraceExpired?.();
-        }
-      }, HOST_RECONNECT_GRACE_MS);
     }
 
     const remainingOnline = [...state.participants.values()].filter((x) => x.isConnected).length;
@@ -396,7 +420,7 @@ export class RoomStore {
       state.emptySinceMs = Date.now();
     }
 
-    return { state, isHost, graceEndsAtMs, playbackPaused };
+    return { state, isHost, transferredTo, playbackPaused };
   }
 
   cleanupAbandonedRooms(maxEmptyMs = EMPTY_ROOM_CLEANUP_MS): string[] {
@@ -415,10 +439,6 @@ export class RoomStore {
 
       const emptySince = state.emptySinceMs ?? new Date(state.room.createdAt).getTime();
       if (now - emptySince >= maxEmptyMs) {
-        if (state.hostDisconnectTimer) {
-          clearTimeout(state.hostDisconnectTimer);
-          state.hostDisconnectTimer = undefined;
-        }
         if (state.playback.nowPlaying) {
           state.playback.nowPlaying.status = "PLAYED";
           this.db?.saveQueueItem(state.playback.nowPlaying);
@@ -1143,6 +1163,9 @@ export class RoomStore {
       actor.role = "CO_HOST";
       target.role = "ADMIN";
       state.room.hostParticipantId = target.id;
+      // Intentional manual transfer clears any pending original-host reclaim
+      state.originalHostId = undefined;
+      state.originalHostReclaimUntilMs = undefined;
       const actorHash = state.participantIdToTokenHash.get(actor.id);
       const targetHash = state.participantIdToTokenHash.get(target.id);
       if (actorHash) this.db?.saveParticipant(actor, actorHash);
@@ -1210,11 +1233,6 @@ export class RoomStore {
 
     candidate.role = "ADMIN";
     state.room.hostParticipantId = candidate.id;
-    state.hostGraceEndsAtMs = undefined;
-    if (state.hostDisconnectTimer) {
-      clearTimeout(state.hostDisconnectTimer);
-      state.hostDisconnectTimer = undefined;
-    }
 
     const newHash = state.participantIdToTokenHash.get(candidate.id);
     if (newHash) this.db?.saveParticipant(candidate, newHash);
