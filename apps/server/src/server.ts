@@ -1,6 +1,4 @@
 import crypto from "node:crypto";
-import { Readable } from "node:stream";
-import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import { Server as SocketIOServer } from "socket.io";
@@ -8,7 +6,6 @@ import { MOOD_PRESETS, type ClientToServerEvents, type ServerToClientEvents } fr
 import { RoomStore } from "./store/roomStore.js";
 import { searchYouTube } from "./services/youtube.js";
 import { fetchLyrics } from "./services/lyrics.js";
-import { invalidateAudioCache, resolveAudioStream } from "./services/audioStream.js";
 import { PostgresPersistence } from "./db/postgres.js";
 
 export interface CreateServerOptions {
@@ -147,64 +144,6 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
     if (!title) return reply.send({ found: false });
     const result = await fetchLyrics(title, req.query.channel?.trim());
     return reply.send(result);
-  });
-
-  // Native HTML5 <audio> background playback proxy (supports HTTP Range for iOS Safari & seeking)
-  app.get<{
-    Params: { videoId: string };
-    Querystring: { title?: string; artist?: string; duration?: string };
-  }>("/api/audio/:videoId", async (req, reply) => {
-    const videoId = req.params.videoId.trim();
-    const hint = {
-      title: req.query.title?.trim() || undefined,
-      artist: req.query.artist?.trim() || undefined,
-      durationSec: req.query.duration ? Number(req.query.duration) : undefined,
-    };
-    let resolved = await resolveAudioStream(videoId, false, hint);
-    if (!resolved) {
-      return reply.code(404).send({ error: "Audio stream unavailable for this video" });
-    }
-
-    const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
-    const fetchUpstream = (url: string) => {
-      const headers: Record<string, string> = {
-        "User-Agent":
-          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-      };
-      if (rangeHeader) headers.Range = rangeHeader;
-      return fetch(url, { headers });
-    };
-
-    let upstream = await fetchUpstream(resolved.url);
-    if (upstream.status === 403 || upstream.status === 410) {
-      invalidateAudioCache(videoId);
-      resolved = await resolveAudioStream(videoId, true, hint);
-      if (!resolved) {
-        return reply.code(502).send({ error: "Audio stream expired and could not be refreshed" });
-      }
-      upstream = await fetchUpstream(resolved.url);
-    }
-
-    if (!upstream.ok && upstream.status !== 206) {
-      return reply.code(502).send({ error: `Upstream audio returned ${upstream.status}` });
-    }
-    if (!upstream.body) {
-      return reply.code(502).send({ error: "Upstream audio returned an empty body" });
-    }
-
-    const contentType = upstream.headers.get("content-type") ?? resolved.mimeType ?? "audio/mp4";
-    const contentLength = upstream.headers.get("content-length");
-    const contentRange = upstream.headers.get("content-range");
-
-    reply.code(upstream.status);
-    reply.header("Content-Type", contentType);
-    reply.header("Accept-Ranges", "bytes");
-    reply.header("Cache-Control", "no-store");
-    if (contentLength) reply.header("Content-Length", contentLength);
-    if (contentRange) reply.header("Content-Range", contentRange);
-
-    const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeWebReadableStream);
-    return reply.send(nodeStream);
   });
 
   // Socket.IO Server attached to Fastify's HTTP server
