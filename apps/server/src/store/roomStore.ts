@@ -297,7 +297,7 @@ export class RoomStore {
     const maybeAutoClaimHost = (participant: Participant, tokenHash: string): boolean => {
       if (participant.role === "ADMIN" || participant.nickname === "TV Display") return false;
       const currentHost = state.participants.get(state.room.hostParticipantId);
-      if (currentHost?.isConnected) return false;
+      if (currentHost?.isConnected && currentHost.nickname !== "TV Display") return false;
 
       // Remember original host for 15-minute reclaim window if not already set
       if (!state.originalHostId && currentHost) {
@@ -1226,8 +1226,8 @@ export class RoomStore {
 
     if (connectedOthers.length === 0) return null;
 
-    const nonTv = connectedOthers.filter((p) => p.nickname !== "TV Display");
-    const pool = nonTv.length > 0 ? nonTv : connectedOthers;
+    const pool = connectedOthers.filter((p) => p.nickname !== "TV Display");
+    if (pool.length === 0) return null;
 
     const candidate = pool.find((p) => p.role === "CO_HOST") ?? pool[0];
     if (!candidate) return null;

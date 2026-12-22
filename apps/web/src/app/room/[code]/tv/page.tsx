@@ -410,7 +410,17 @@ export default function TvDisplayPage() {
                   <p className="truncate text-[11px] text-zinc-400">{item.addedByNickname}</p>
                 </div>
                 <div className="rounded-lg bg-zinc-950/80 px-2 py-1 text-center ring-1 ring-zinc-800">
-                  <p className="font-mono text-xs font-bold text-emerald-400">{item.netVotes}</p>
+                  <p
+                    className={`font-mono text-xs font-bold ${
+                      item.netVotes > 0
+                        ? "text-emerald-400"
+                        : item.netVotes < 0
+                          ? "text-rose-400"
+                          : "text-zinc-400"
+                    }`}
+                  >
+                    {item.netVotes > 0 ? `+${item.netVotes}` : item.netVotes}
+                  </p>
                   <p className="text-[8px] uppercase text-zinc-500">votes</p>
                 </div>
               </div>

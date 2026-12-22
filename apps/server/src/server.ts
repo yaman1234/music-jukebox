@@ -590,9 +590,12 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
 
     socket.on("disconnect", () => {
       if (activeRoomCode && activeParticipantId) {
-        if (participantSockets.get(activeParticipantId) === socket.id) {
-          participantSockets.delete(activeParticipantId);
+        // Ignore stale socket disconnects when a newer socket (e.g., refresh/reconnect/2nd tab)
+        // has already taken over this participant's session
+        if (participantSockets.get(activeParticipantId) !== socket.id) {
+          return;
         }
+        participantSockets.delete(activeParticipantId);
         const code = activeRoomCode;
         const result = store.setDisconnected(code, activeParticipantId);
         if (result) {

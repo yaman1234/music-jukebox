@@ -1893,8 +1893,18 @@ export default function RoomPage() {
                               <span className="break-words">
                                 {item.channelName} ·{" "}
                                 {item.isAutoDj ? "🤖 Auto-DJ" : item.addedByNickname} ·{" "}
-                                {item.netVotes}{" "}
-                                {Math.abs(item.netVotes) === 1 ? "vote" : "votes"}
+                                <span
+                                  className={`font-mono font-semibold ${
+                                    item.netVotes > 0
+                                      ? "text-emerald-400"
+                                      : item.netVotes < 0
+                                        ? "text-rose-400"
+                                        : "text-zinc-400"
+                                  }`}
+                                >
+                                  {item.netVotes > 0 ? `+${item.netVotes}` : item.netVotes}{" "}
+                                  {Math.abs(item.netVotes) === 1 ? "vote" : "votes"}
+                                </span>
                               </span>
                             </div>
                           </div>
@@ -2011,8 +2021,16 @@ export default function RoomPage() {
                         <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-zinc-800/70 pt-2 sm:gap-1 sm:border-t-0 sm:pt-0">
                           {votingMode === "TOKENS" ? (
                             <>
-                              <span className="min-w-[2ch] text-center font-mono text-xs font-semibold text-amber-300">
-                                {item.netVotes}
+                              <span
+                                className={`min-w-[2.5ch] text-center font-mono text-xs font-semibold ${
+                                  item.netVotes > 0
+                                    ? "text-emerald-400"
+                                    : item.netVotes < 0
+                                      ? "text-rose-400"
+                                      : "text-zinc-400"
+                                }`}
+                              >
+                                {item.netVotes > 0 ? `+${item.netVotes}` : item.netVotes}
                               </span>
                               <button
                                 onClick={() => handleVote(item.id, 1)}
@@ -2044,8 +2062,16 @@ export default function RoomPage() {
                               >
                                 <ArrowUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                               </button>
-                              <span className="min-w-[2.5ch] text-center font-mono text-xs font-semibold">
-                                {item.netVotes}
+                              <span
+                                className={`min-w-[2.5ch] text-center font-mono text-xs font-semibold ${
+                                  item.netVotes > 0
+                                    ? "text-emerald-400"
+                                    : item.netVotes < 0
+                                      ? "text-rose-400"
+                                      : "text-zinc-400"
+                                }`}
+                              >
+                                {item.netVotes > 0 ? `+${item.netVotes}` : item.netVotes}
                               </span>
                               <button
                                 onClick={() => handleVote(item.id, -1)}
