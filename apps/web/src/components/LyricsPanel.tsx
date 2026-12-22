@@ -82,7 +82,7 @@ export function LyricsPanel({
     <div
       className={
         isTv
-          ? "rounded-3xl border border-violet-500/30 bg-zinc-950/85 p-6 backdrop-blur-md"
+          ? "flex h-full max-h-[44vh] flex-col rounded-2xl border border-violet-500/30 bg-zinc-950/85 p-5 backdrop-blur-md"
           : isSidebar
             ? "flex flex-col rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4"
             : "mt-4 rounded-xl border border-zinc-800/80 bg-zinc-950/70 p-4"
@@ -112,7 +112,7 @@ export function LyricsPanel({
         <div
           ref={scrollBoxRef}
           className={`relative space-y-2.5 overflow-y-auto pr-2 ${
-            isTv ? "max-h-56 py-20 text-center" : isSidebar ? "max-h-[340px] py-28" : "max-h-52 py-16"
+            isTv ? "min-h-0 flex-1 py-16 text-center" : isSidebar ? "max-h-[340px] py-28" : "max-h-52 py-16"
           }`}
         >
           {lyrics.syncedLines.map((line, i) => {
@@ -150,7 +150,7 @@ export function LyricsPanel({
       ) : (
         <pre
           className={`overflow-y-auto whitespace-pre-wrap font-sans leading-relaxed text-zinc-300 ${
-            isTv ? "max-h-56 text-center text-base" : isSidebar ? "max-h-[340px] text-sm" : "max-h-52 text-xs"
+            isTv ? "min-h-0 flex-1 text-center text-base" : isSidebar ? "max-h-[340px] text-sm" : "max-h-52 text-xs"
           }`}
         >
           {lyrics.plainLyrics}
