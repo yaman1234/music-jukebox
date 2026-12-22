@@ -89,6 +89,7 @@ export default function RoomPage() {
   const [copiedLink, setCopiedLink] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showUsers, setShowUsers] = useState(false);
   const [rightTab, setRightTab] = useState<"queue" | "lyrics" | "chat" | "history">("queue");
   const rightTabRef = useRef(rightTab);
   rightTabRef.current = rightTab;
@@ -674,7 +675,14 @@ export default function RoomPage() {
 
   const isAdmin = snapshot.self.role === "ADMIN";
   const isModerator = snapshot.self.role === "ADMIN" || snapshot.self.role === "CO_HOST";
-  const onlineCount = snapshot.participants.filter((p) => p.isConnected).length;
+  const activeUsers = [...snapshot.participants]
+    .filter((p) => p.isConnected)
+    .sort((a, b) => {
+      const rank = (role: string) => (role === "ADMIN" ? 0 : role === "CO_HOST" ? 1 : 2);
+      return rank(a.role) - rank(b.role) || a.nickname.localeCompare(b.nickname);
+    });
+  const otherActiveUsers = activeUsers.filter((p) => p.id !== snapshot.self.id);
+  const onlineCount = activeUsers.length;
   const nowPlaying = snapshot.playback.nowPlaying;
   const isPlaying = snapshot.playback.isPlaying;
   const { settings, playbackMode, votingMode } = snapshot.room;
@@ -802,12 +810,108 @@ export default function RoomPage() {
               <Power className="h-3.5 w-3.5" /> End
             </button>
           )}
-          <div className="flex items-center gap-2 rounded-full bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-300 ring-1 ring-zinc-800">
+          <button
+            type="button"
+            onClick={() => setShowUsers((u) => !u)}
+            className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium ring-1 transition ${
+              showUsers
+                ? "bg-emerald-500/20 text-emerald-300 ring-emerald-500/40"
+                : "bg-zinc-900 text-zinc-300 ring-zinc-800 hover:bg-zinc-800"
+            }`}
+            title="View active users in this room"
+          >
             <Users className="h-3.5 w-3.5 text-emerald-400" />
-            <span>{onlineCount}</span>
-          </div>
+            <span>{onlineCount} online</span>
+          </button>
         </div>
       </header>
+
+      {/* Active Users Drawer (visible to everyone; Kick & Role controls for Host) */}
+      {showUsers && (
+        <section className="mb-6 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              <Users className="h-3.5 w-3.5" /> Active Users ({activeUsers.length})
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowUsers(false)}
+              className="rounded-lg px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+          <ul className="space-y-1.5">
+            {activeUsers.map((p) => {
+              const isSelf = p.id === snapshot.self.id;
+              return (
+                <li
+                  key={p.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-zinc-950/70 px-3 py-2 text-xs"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-zinc-200">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                    <span className="font-medium">
+                      {p.nickname}
+                      {isSelf ? " (You)" : ""}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                        p.role === "ADMIN"
+                          ? "bg-violet-500/20 text-violet-300"
+                          : p.role === "CO_HOST"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "bg-zinc-800 text-zinc-400"
+                      }`}
+                    >
+                      {p.role === "ADMIN" ? "Host" : p.role === "CO_HOST" ? "Co-Host" : "Guest"}
+                    </span>
+                    {p.karmaScore > 0 && (
+                      <span className="text-[11px] text-amber-300">★ {p.karmaScore} karma</span>
+                    )}
+                  </div>
+                  {isAdmin && !isSelf && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {p.role === "CO_HOST" ? (
+                        <button
+                          type="button"
+                          onClick={() => handleSetRole(p.id, "demote_guest")}
+                          className="rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-700"
+                        >
+                          Remove Co-Host
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleSetRole(p.id, "promote_cohost")}
+                          className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/30"
+                        >
+                          Make Co-Host
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleSetRole(p.id, "transfer_host")}
+                        className="rounded-lg bg-violet-500/20 px-2.5 py-1 text-[11px] font-medium text-violet-300 hover:bg-violet-500/30"
+                      >
+                        Make Host
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleKickParticipant(p.id, p.nickname)}
+                        className="flex items-center gap-1 rounded-lg bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/30"
+                        title={`Kick and block ${p.nickname}`}
+                      >
+                        <UserX className="h-3 w-3" /> Kick
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {/* Host / Co-Host Room Settings Drawer */}
       {isModerator && showSettings && (
@@ -1060,32 +1164,31 @@ export default function RoomPage() {
             </label>
           </div>
 
-          {/* Pass the Mic: Co-Host & Host Transfer */}
-          {isAdmin && snapshot.participants.length > 1 && (
+          {/* Pass the Mic: Active Users, Co-Host, Host Transfer & Kick */}
+          {isAdmin && (
             <div className="border-t border-zinc-800/80 pt-3">
               <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <Shield className="h-3.5 w-3.5 text-emerald-400" /> Pass the Mic — Co-Hosts &amp; Transfer Host
+                <Shield className="h-3.5 w-3.5 text-emerald-400" /> Active Users — Co-Hosts, Transfer Host &amp; Kick ({otherActiveUsers.length})
               </p>
-              <ul className="space-y-1.5">
-                {snapshot.participants
-                  .filter((p) => p.id !== snapshot.self.id)
-                  .map((p) => (
+              {otherActiveUsers.length === 0 ? (
+                <p className="rounded-xl bg-zinc-950/60 px-3 py-2.5 text-xs text-zinc-500">
+                  No other active users online right now. Share the room code or QR to invite friends.
+                </p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {otherActiveUsers.map((p) => (
                     <li
                       key={p.id}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-zinc-950/70 px-3 py-2 text-xs"
                     >
                       <span className="flex items-center gap-2 text-zinc-200">
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            p.isConnected ? "bg-emerald-400" : "bg-zinc-600"
-                          }`}
-                        />
-                        <span>{p.nickname}</span>
+                        <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                        <span className="font-medium">{p.nickname}</span>
                         <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
                           {p.role === "CO_HOST" ? "Co-Host" : "Guest"}
                         </span>
                       </span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {p.role === "CO_HOST" ? (
                           <button
                             type="button"
@@ -1121,7 +1224,8 @@ export default function RoomPage() {
                       </div>
                     </li>
                   ))}
-              </ul>
+                </ul>
+              )}
             </div>
           )}
         </section>
