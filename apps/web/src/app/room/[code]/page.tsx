@@ -1092,7 +1092,7 @@ export default function RoomPage() {
                 <Pin className="h-3.5 w-3.5 text-sky-400" /> Keep Active
               </p>
               <p className="text-xs text-zinc-500">
-                Keep this room active indefinitely until someone manually ends it (disables 15m idle cleanup).
+                Keep this room listed under public Active Rooms on the home screen even when 0 users are online.
               </p>
             </div>
             <button

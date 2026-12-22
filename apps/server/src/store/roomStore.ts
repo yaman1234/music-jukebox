@@ -29,7 +29,7 @@ import { fetchSkipSegments } from "../services/sponsorblock.js";
 import type { PostgresPersistence } from "../db/postgres.js";
 
 const ORIGINAL_HOST_RECLAIM_MS = 15 * 60 * 1000; // 15 minutes
-const EMPTY_ROOM_CLEANUP_MS = 15 * 60 * 1000; // 15 minutes
+const EMPTY_ROOM_CLEANUP_MS = 24 * 60 * 60 * 1000; // 24 hours (only for 0-song empty rooms)
 const NEW_ROOM_VISIBILITY_GRACE_MS = 60 * 1000; // 60 seconds for initial host socket connect
 
 function hashToken(token: string): string {
@@ -88,47 +88,70 @@ export class RoomStore {
     this.db = db;
   }
 
+  private hydrateState(entry: {
+    room: Room;
+    passcodeHash?: string;
+    participants: Array<{ participant: Participant; guestTokenHash: string }>;
+    items: QueueItem[];
+  }): InternalRoomState {
+    const participants = new Map<string, Participant>();
+    const guestTokenToParticipantId = new Map<string, string>();
+    const participantIdToTokenHash = new Map<string, string>();
+
+    for (const { participant, guestTokenHash } of entry.participants) {
+      participants.set(participant.id, participant);
+      guestTokenToParticipantId.set(guestTokenHash, participant.id);
+      participantIdToTokenHash.set(participant.id, guestTokenHash);
+    }
+
+    const playingItem = entry.items.find((i) => i.status === "PLAYING") ?? null;
+    const queuedItems = sortQueue(entry.items.filter((i) => i.status === "QUEUED"));
+    const historyItems = entry.items.filter(
+      (i) => i.status === "PLAYED" || i.status === "SKIPPED" || i.status === "REMOVED"
+    );
+
+    const state: InternalRoomState = {
+      room: entry.room,
+      passcodeHash: entry.passcodeHash,
+      participants,
+      guestTokenToParticipantId,
+      participantIdToTokenHash,
+      bannedTokenHashes: new Set(),
+      queue: queuedItems,
+      history: historyItems,
+      chatMessages: [],
+      playback: {
+        nowPlaying: playingItem,
+        isPlaying: false,
+        startedAtServerMs: Date.now(),
+        offsetSec: 0,
+      },
+      skipVotes: new Map(),
+      emptySinceMs: Date.now(),
+    };
+
+    this.rooms.set(entry.room.code, state);
+    return state;
+  }
+
   async hydrateFromDatabase(): Promise<number> {
     if (!this.db?.enabled) return 0;
     const hydrated = await this.db.loadActiveRooms();
     for (const entry of hydrated) {
-      const participants = new Map<string, Participant>();
-      const guestTokenToParticipantId = new Map<string, string>();
-      const participantIdToTokenHash = new Map<string, string>();
-
-      for (const { participant, guestTokenHash } of entry.participants) {
-        participants.set(participant.id, participant);
-        guestTokenToParticipantId.set(guestTokenHash, participant.id);
-        participantIdToTokenHash.set(participant.id, guestTokenHash);
-      }
-
-      const playingItem = entry.items.find((i) => i.status === "PLAYING") ?? null;
-      const queuedItems = sortQueue(entry.items.filter((i) => i.status === "QUEUED"));
-      const historyItems = entry.items.filter(
-        (i) => i.status === "PLAYED" || i.status === "SKIPPED" || i.status === "REMOVED"
-      );
-
-      this.rooms.set(entry.room.code, {
-        room: entry.room,
-        passcodeHash: entry.passcodeHash,
-        participants,
-        guestTokenToParticipantId,
-        participantIdToTokenHash,
-        bannedTokenHashes: new Set(),
-        queue: queuedItems,
-        history: historyItems,
-        chatMessages: [],
-        playback: {
-          nowPlaying: playingItem,
-          isPlaying: false,
-          startedAtServerMs: Date.now(),
-          offsetSec: 0,
-        },
-        skipVotes: new Map(),
-        emptySinceMs: Date.now(),
-      });
+      this.hydrateState(entry);
     }
     return hydrated.length;
+  }
+
+  async ensureRoomLoaded(code: string): Promise<InternalRoomState | undefined> {
+    const upper = code.toUpperCase();
+    const existing = this.rooms.get(upper);
+    if (existing) return existing;
+    if (!this.db?.enabled) return undefined;
+
+    const fromDb = await this.db.loadRoomByCode(upper);
+    if (!fromDb || fromDb.room.status !== "ACTIVE") return undefined;
+    return this.hydrateState(fromDb);
   }
 
   createRoom(
@@ -423,6 +446,10 @@ export class RoomStore {
     return { state, isHost, transferredTo, playbackPaused };
   }
 
+  /**
+   * Idle != Ended: rooms with songs or played history stay ACTIVE (rejoinable daily via code/QR/Recent Parties).
+   * Only completely empty rooms (0 users AND 0 songs ever added) auto-end after 24 hours.
+   */
   cleanupAbandonedRooms(maxEmptyMs = EMPTY_ROOM_CLEANUP_MS): string[] {
     const now = Date.now();
     const endedCodes: string[] = [];
@@ -437,15 +464,14 @@ export class RoomStore {
         continue;
       }
 
+      const hasAnySongs =
+        Boolean(state.playback.nowPlaying) || state.queue.length > 0 || state.history.length > 0;
+      if (hasAnySongs) {
+        continue;
+      }
+
       const emptySince = state.emptySinceMs ?? new Date(state.room.createdAt).getTime();
       if (now - emptySince >= maxEmptyMs) {
-        if (state.playback.nowPlaying) {
-          state.playback.nowPlaying.status = "PLAYED";
-          this.db?.saveQueueItem(state.playback.nowPlaying);
-          state.history.push(state.playback.nowPlaying);
-          state.playback.nowPlaying = null;
-          state.playback.isPlaying = false;
-        }
         state.room.status = "ENDED";
         state.room.endedAt = new Date(now).toISOString();
         this.db?.saveRoom(state.room, state.passcodeHash);

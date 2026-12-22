@@ -185,8 +185,9 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
     let activeRoomCode: string | null = null;
     let activeParticipantId: string | null = null;
 
-    socket.on("room:join", ({ roomCode, nickname, guestToken, passcode }, ack) => {
+    socket.on("room:join", async ({ roomCode, nickname, guestToken, passcode }, ack) => {
       const code = roomCode.toUpperCase();
+      await store.ensureRoomLoaded(code);
       const res = store.joinRoom(code, nickname, guestToken, passcode);
       if ("error" in res) {
         ack({ ok: false, error: res.error });
@@ -636,7 +637,7 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
   }, 3 * 60 * 1000);
   refillInterval.unref();
 
-  // Auto-end rooms that have had 0 connected users for > 15 minutes
+  // Auto-end completely empty 0-song rooms that have had 0 connected users for > 24 hours
   const cleanupInterval = setInterval(() => {
     const ended = store.cleanupAbandonedRooms();
     if (ended.length > 0) {

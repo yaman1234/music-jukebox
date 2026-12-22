@@ -316,7 +316,7 @@ describe("RoomStore core logic", () => {
     }
   });
 
-  it("auto-claims Host when joining an abandoned room and auto-ends empty rooms after timeout", () => {
+  it("auto-claims Host on abandoned rooms, keeps idle rooms with songs reusable, and cleans up 0-song empty rooms", async () => {
     const { room, host, hostToken } = store.createRoom("Ghost Room", "OldHost");
     store.joinRoom(room.code, "OldHost", hostToken);
 
@@ -332,7 +332,7 @@ describe("RoomStore core logic", () => {
       expect(newcomer.state.room.hostParticipantId).toBe(newcomer.participant.id);
       expect(newcomer.state.participants.get(host.id)?.role).toBe("CO_HOST");
 
-      // NewDJ disconnects -> cleanupAbandonedRooms(0) marks room as ENDED
+      // NewDJ disconnects with 0 songs ever added -> cleanupAbandonedRooms(0) marks room as ENDED
       store.setDisconnected(room.code, newcomer.participant.id);
       const ended = store.cleanupAbandonedRooms(0);
       expect(ended).toContain(room.code);
@@ -340,7 +340,15 @@ describe("RoomStore core logic", () => {
       expect(store.listActiveRooms().some((r) => r.code === room.code)).toBe(false);
     }
 
-    // Room with keepActive: true stays ACTIVE and visible even with 0 connected users
+    // Room with songs stays ACTIVE (reusable the next day!) even when 0 users are online
+    const dailyRoom = store.createRoom("Daily Office Mix", "OfficeHost");
+    store.joinRoom(dailyRoom.room.code, "OfficeHost", dailyRoom.hostToken);
+    await store.addSong(dailyRoom.room.code, dailyRoom.host.id, "DAILY000001");
+    store.setDisconnected(dailyRoom.room.code, dailyRoom.host.id);
+    expect(store.cleanupAbandonedRooms(0)).not.toContain(dailyRoom.room.code);
+    expect(store.getRoom(dailyRoom.room.code)?.room.status).toBe("ACTIVE");
+
+    // Room with keepActive: true stays visible in public Active Rooms even with 0 connected users & 0 songs
     const pinned = store.createRoom("Office Radio", "OfficeHost");
     expect(pinned.room.settings.keepActive).toBe(false);
     store.joinRoom(pinned.room.code, "OfficeHost", pinned.hostToken);
