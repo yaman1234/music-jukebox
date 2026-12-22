@@ -14,10 +14,12 @@ import {
   Copy,
   Crown,
   EyeOff,
+  GripVertical,
   Headphones,
   History,
   KeyRound,
   Lock,
+  MessageCircle,
   MessageSquareHeart,
   Mic2,
   Pause,
@@ -28,6 +30,7 @@ import {
   Radio,
   RotateCcw,
   Scissors,
+  Send,
   Settings,
   Shield,
   SkipForward,
@@ -36,6 +39,7 @@ import {
   Unlock,
   Users,
   UserX,
+  Volume2,
   WifiOff,
   Zap,
 } from "lucide-react";
@@ -79,11 +83,20 @@ export default function RoomPage() {
   const [passcodeInput, setPasscodeInput] = useState("");
   const [statusError, setStatusError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [voteToast, setVoteToast] = useState<string | null>(null);
+  const voteToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [adding, setAdding] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [rightTab, setRightTab] = useState<"queue" | "lyrics" | "history">("queue");
+  const [rightTab, setRightTab] = useState<"queue" | "lyrics" | "chat" | "history">("queue");
+  const rightTabRef = useRef(rightTab);
+  rightTabRef.current = rightTab;
+  const [unreadChat, setUnreadChat] = useState(0);
+  const [chatInput, setChatInput] = useState("");
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
+  const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [mySkipChoice, setMySkipChoice] = useState<"skip" | "keep" | null>(null);
   const [reactions, setReactions] = useState<FloatingReactionItem[]>([]);
@@ -217,6 +230,17 @@ export default function RoomPage() {
         }, 2700);
       });
 
+      socket.on("chat:message", ({ message }) => {
+        setSnapshot((prev) =>
+          prev
+            ? { ...prev, chatMessages: [...(prev.chatMessages ?? []), message].slice(-100) }
+            : prev
+        );
+        if (rightTabRef.current !== "chat") {
+          setUnreadChat((c) => c + 1);
+        }
+      });
+
       socket.on("room:mystery_reveal", ({ trackTitle, addedByNickname, bonusKarma }) => {
         showTransientNotice(
           `🎭 Mystery DJ Reveal: "${trackTitle}" was picked by ${addedByNickname} (+${bonusKarma} DJ Karma!)`
@@ -294,7 +318,19 @@ export default function RoomPage() {
     if (rightTab === "lyrics" && !snapshot?.playback.nowPlaying) {
       setRightTab("queue");
     }
+    if (rightTab === "chat") {
+      setUnreadChat(0);
+    }
   }, [rightTab, snapshot?.playback.nowPlaying]);
+
+  useEffect(() => {
+    if (rightTab === "chat" && chatScrollRef.current) {
+      chatScrollRef.current.scrollTo({
+        top: chatScrollRef.current.scrollHeight,
+        behavior: "smooth",
+      });
+    }
+  }, [rightTab, snapshot?.chatMessages?.length]);
 
   function handleJoinWithNickname(e: React.FormEvent) {
     e.preventDefault();
@@ -348,6 +384,47 @@ export default function RoomPage() {
     });
   }
 
+  function handleSendChat(e: React.FormEvent) {
+    e.preventDefault();
+    const text = chatInput.trim();
+    if (!text || !socketRef.current) return;
+    socketRef.current.emit("chat:send", { roomCode, text }, (res) => {
+      if (!res.ok && res.error) {
+        setStatusError(res.error);
+      } else {
+        setChatInput("");
+      }
+    });
+  }
+
+  function handleDropReorder(targetItemId: string) {
+    if (!isModerator || !snapshot || !draggedItemId || draggedItemId === targetItemId) {
+      setDraggedItemId(null);
+      setDragOverItemId(null);
+      return;
+    }
+    const items = [...snapshot.queue];
+    const fromIdx = items.findIndex((i) => i.id === draggedItemId);
+    const toIdx = items.findIndex((i) => i.id === targetItemId);
+    if (fromIdx === -1 || toIdx === -1) {
+      setDraggedItemId(null);
+      setDragOverItemId(null);
+      return;
+    }
+    const [moved] = items.splice(fromIdx, 1);
+    items.splice(toIdx, 0, moved);
+    const orderedItemIds = items.map((i) => i.id);
+
+    // Optimistic update
+    setSnapshot((prev) => (prev ? { ...prev, queue: items } : prev));
+    setDraggedItemId(null);
+    setDragOverItemId(null);
+
+    socketRef.current?.emit("queue:reorder", { roomCode, orderedItemIds }, (res) => {
+      if (!res.ok && res.error) setStatusError(res.error);
+    });
+  }
+
   function handleSeekClick(e: React.MouseEvent<HTMLDivElement>) {
     if (!isModerator || durationSec <= 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
@@ -391,10 +468,32 @@ export default function RoomPage() {
     });
   }
 
+  const showVoteToast = useCallback((message: string) => {
+    setVoteToast(message);
+    if (voteToastTimerRef.current) clearTimeout(voteToastTimerRef.current);
+    voteToastTimerRef.current = setTimeout(() => {
+      setVoteToast(null);
+    }, 1800);
+  }, []);
+
   function handleVote(queueItemId: string, delta: number) {
     setStatusError(null);
+    const targetItem = snapshot?.queue.find((q) => q.id === queueItemId);
+    const prevVote = targetItem ? (targetItem.votesByParticipant[snapshot!.self.id] ?? 0) : 0;
+    const isTokenMode = snapshot?.room.votingMode === "TOKENS";
+
     socketRef.current?.emit("queue:vote", { roomCode, queueItemId, delta }, (res) => {
-      if (!res.ok && res.error) setStatusError(res.error);
+      if (!res.ok && res.error) {
+        setStatusError(res.error);
+      } else if (isTokenMode) {
+        showVoteToast(delta >= 3 ? `⚡ Super-Boosted (+${delta})` : `⚡ Boosted (+${delta})`);
+      } else if (delta === prevVote) {
+        showVoteToast("Vote removed");
+      } else if (delta > 0) {
+        showVoteToast("👍 Vote added (+1)");
+      } else {
+        showVoteToast("👎 Downvoted (-1)");
+      }
     });
   }
 
@@ -864,6 +963,32 @@ export default function RoomPage() {
           <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
             <div>
               <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <Volume2 className="h-3.5 w-3.5 text-indigo-400" /> Smooth Fade-In / Fade-Out
+              </p>
+              <p className="text-xs text-zinc-500">
+                Gradually fade out the last 3 seconds and fade in the next track for DJ transitions.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateSettings({
+                  settings: { smoothFadeEnabled: !settings.smoothFadeEnabled },
+                })
+              }
+              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                settings.smoothFadeEnabled
+                  ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40"
+                  : "bg-zinc-800 text-zinc-400"
+              }`}
+            >
+              {settings.smoothFadeEnabled ? "Enabled" : "Disabled"}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 <Pin className="h-3.5 w-3.5 text-sky-400" /> Keep Active
               </p>
               <p className="text-xs text-zinc-500">
@@ -1118,6 +1243,7 @@ export default function RoomPage() {
                       serverTimeOffsetMs={serverTimeOffsetMs}
                       skipSegments={nowPlaying.skipSegments}
                       sponsorBlockEnabled={settings.sponsorBlockEnabled}
+                      smoothFadeEnabled={settings.smoothFadeEnabled}
                       onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
                       onError={isAdmin ? handlePlayerError : undefined}
                       onPlayStateChange={
@@ -1257,7 +1383,7 @@ export default function RoomPage() {
               type="button"
               onClick={() => setRightTab("lyrics")}
               disabled={!nowPlaying}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition disabled:opacity-40 ${
+              className={`flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition disabled:opacity-40 ${
                 rightTab === "lyrics"
                   ? "bg-violet-600 text-white shadow-sm"
                   : "text-zinc-400 hover:text-white"
@@ -1268,15 +1394,34 @@ export default function RoomPage() {
             </button>
             <button
               type="button"
+              onClick={() => setRightTab("chat")}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${
+                rightTab === "chat"
+                  ? "bg-violet-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              <span className="relative inline-flex">
+                <MessageCircle className="h-3.5 w-3.5" />
+                {unreadChat > 0 && rightTab !== "chat" && (
+                  <span className="absolute -right-2 -top-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[9px] font-bold leading-none text-white shadow-sm">
+                    {unreadChat > 99 ? "99+" : unreadChat}
+                  </span>
+                )}
+              </span>
+              <span>Chat</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setRightTab("history")}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+              className={`flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
                 rightTab === "history"
                   ? "bg-violet-600 text-white shadow-sm"
                   : "text-zinc-400 hover:text-white"
               }`}
             >
               <History className="h-3.5 w-3.5" />
-              <span>History</span>
+              <span className="hidden sm:inline">History</span>
               <span
                 className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
                   rightTab === "history" ? "bg-white/20 text-white" : "bg-zinc-800 text-zinc-400"
@@ -1294,6 +1439,96 @@ export default function RoomPage() {
               elapsedSec={elapsedSec}
               variant="sidebar"
             />
+          ) : rightTab === "chat" ? (
+            <section className="flex flex-col rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
+              <div className="mb-3 flex items-center justify-between border-b border-zinc-800/80 pb-2">
+                <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  <MessageCircle className="h-3.5 w-3.5 text-violet-400" /> Live Room Chat
+                </h2>
+                <span className="text-[11px] text-zinc-500">{onlineCount} online</span>
+              </div>
+
+              <div
+                ref={chatScrollRef}
+                className="mb-3 h-[320px] space-y-2.5 overflow-y-auto pr-1"
+              >
+                {!snapshot.chatMessages || snapshot.chatMessages.length === 0 ? (
+                  <div className="flex h-full items-center justify-center text-center text-xs text-zinc-500">
+                    No messages yet — drop a comment about the track!
+                  </div>
+                ) : (
+                  snapshot.chatMessages.map((msg) => {
+                    if (msg.isSystem) {
+                      return (
+                        <div key={msg.id} className="flex justify-center">
+                          <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-zinc-800/80 bg-zinc-950/70 px-3 py-1 text-[11px] text-zinc-400">
+                            <span className="break-words">{msg.text}</span>
+                            <span className="shrink-0 font-mono text-[9px] text-zinc-600">
+                              {new Date(msg.createdAt).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </span>
+                          </span>
+                        </div>
+                      );
+                    }
+                    const isMe = msg.participantId === snapshot.self.id;
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`rounded-xl px-3 py-2 text-xs ${
+                          isMe
+                            ? "ml-6 bg-violet-600/20 text-zinc-100 ring-1 ring-violet-500/30"
+                            : "mr-6 bg-zinc-950/80 text-zinc-200 ring-1 ring-zinc-800"
+                        }`}
+                      >
+                        <div className="mb-0.5 flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 font-semibold text-zinc-200">
+                            <span>{msg.nickname}</span>
+                            {msg.role !== "GUEST" && (
+                              <span className="rounded bg-violet-500/20 px-1 py-0.5 text-[9px] uppercase text-violet-300">
+                                {msg.role === "ADMIN" ? "Host" : "Co-Host"}
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-mono text-[10px] text-zinc-500">
+                            {new Date(msg.createdAt).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                        <p className="break-words leading-relaxed text-zinc-200">{msg.text}</p>
+                        {msg.trackTitle && (
+                          <p className="mt-1 truncate text-[10px] text-zinc-500">
+                            ♪ {msg.trackTitle}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <form onSubmit={handleSendChat} className="flex gap-2">
+                <input
+                  type="text"
+                  maxLength={280}
+                  placeholder="Say something to the room..."
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  className="flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 outline-none focus:border-violet-500"
+                />
+                <button
+                  type="submit"
+                  disabled={!chatInput.trim()}
+                  className="flex items-center gap-1 rounded-xl bg-violet-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:opacity-40"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </button>
+              </form>
+            </section>
           ) : rightTab === "history" ? (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
               <div className="mb-3 flex items-center justify-between">
@@ -1397,9 +1632,41 @@ export default function RoomPage() {
                     return (
                       <li
                         key={item.id}
-                        className="flex flex-col gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 sm:flex-row sm:items-center sm:p-2.5"
+                        draggable={isModerator && snapshot.queue.length > 1}
+                        onDragStart={() => setDraggedItemId(item.id)}
+                        onDragOver={(e) => {
+                          if (!isModerator || !draggedItemId) return;
+                          e.preventDefault();
+                          if (dragOverItemId !== item.id) setDragOverItemId(item.id);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverItemId === item.id) setDragOverItemId(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          handleDropReorder(item.id);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedItemId(null);
+                          setDragOverItemId(null);
+                        }}
+                        className={`flex flex-col gap-2.5 rounded-xl border p-3 transition sm:flex-row sm:items-center sm:p-2.5 ${
+                          dragOverItemId === item.id && draggedItemId !== item.id
+                            ? "border-violet-500 bg-violet-500/10"
+                            : draggedItemId === item.id
+                              ? "border-zinc-700 bg-zinc-900/40 opacity-50"
+                              : "border-zinc-800 bg-zinc-950/60"
+                        }`}
                       >
                         <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+                          {isModerator && snapshot.queue.length > 1 && (
+                            <span
+                              className="mt-1 hidden shrink-0 cursor-grab text-zinc-600 hover:text-zinc-300 active:cursor-grabbing sm:mt-0 sm:inline-flex"
+                              title="Drag to reorder"
+                            >
+                              <GripVertical className="h-4 w-4" />
+                            </span>
+                          )}
                           <span className="mt-1 w-5 shrink-0 text-center font-mono text-xs text-zinc-500 sm:mt-0">
                             #{idx + 2}
                           </span>
@@ -1517,6 +1784,12 @@ export default function RoomPage() {
       </div>
 
       <FloatingReactionsOverlay items={reactions} />
+
+      {voteToast && (
+        <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-violet-500/40 bg-zinc-900/95 px-4 py-1.5 text-xs font-semibold text-zinc-100 shadow-xl backdrop-blur-md">
+          {voteToast}
+        </div>
+      )}
 
       {showQrModal && typeof window !== "undefined" && (
         <QrInviteModal

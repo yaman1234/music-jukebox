@@ -11,6 +11,8 @@ interface YTPlayer {
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   mute: () => void;
   unMute: () => void;
+  setVolume?: (volume: number) => void;
+  getVolume?: () => number;
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
@@ -93,6 +95,7 @@ interface YouTubePlayerProps {
   serverTimeOffsetMs: number;
   skipSegments: SkipSegment[];
   sponsorBlockEnabled: boolean;
+  smoothFadeEnabled?: boolean;
   fullWidth?: boolean;
   onEnded?: () => void;
   onError?: (code: number) => void;
@@ -110,6 +113,7 @@ export function YouTubePlayer({
   serverTimeOffsetMs,
   skipSegments,
   sponsorBlockEnabled,
+  smoothFadeEnabled = false,
   fullWidth = false,
   onEnded,
   onError,
@@ -124,6 +128,8 @@ export function YouTubePlayer({
   const lastRemoteIsPlayingRef = useRef(isPlaying);
   const lastStartedAtRef = useRef(startedAtServerMs);
   const lastSkippedSegmentKeyRef = useRef<string | null>(null);
+  const baseVolumeRef = useRef(100);
+  const isFadingRef = useRef(false);
   const [guestUnlocked, setGuestUnlocked] = useState(mode === "host");
   const [audioOnly, setAudioOnly] = useState(false);
 
@@ -135,6 +141,7 @@ export function YouTubePlayer({
     serverTimeOffsetMs,
     skipSegments,
     sponsorBlockEnabled,
+    smoothFadeEnabled,
     guestUnlocked,
   });
   syncRef.current = {
@@ -145,6 +152,7 @@ export function YouTubePlayer({
     serverTimeOffsetMs,
     skipSegments,
     sponsorBlockEnabled,
+    smoothFadeEnabled,
     guestUnlocked,
   };
 
@@ -313,22 +321,56 @@ export function YouTubePlayer({
     return () => clearInterval(timer);
   }, [sponsorBlockEnabled, skipSegments]);
 
-  // High-frequency time update (250ms) for accurate synced karaoke lyrics
+  // High-frequency time update (250ms) for accurate synced karaoke lyrics & smooth fade-in/fade-out
   useEffect(() => {
     const timer = setInterval(() => {
       if (!readyRef.current || !playerRef.current) return;
-      if (syncRef.current.mode === "synced_guest" && !syncRef.current.guestUnlocked) return;
+      const s = syncRef.current;
+      if (s.mode === "synced_guest" && !s.guestUnlocked) return;
       const state = playerRef.current.getPlayerState?.();
       if (state === 1 || state === 2) {
         const t = playerRef.current.getCurrentTime?.();
         if (typeof t === "number" && Number.isFinite(t)) {
           callbacksRef.current.onTimeUpdate?.(t);
+
+          if (state === 1 && s.smoothFadeEnabled && playerRef.current.setVolume) {
+            const dur = playerRef.current.getDuration?.() ?? 0;
+            if (dur > 10) {
+              const remaining = dur - t;
+              const FADE_SEC = 3;
+              if (t < FADE_SEC) {
+                isFadingRef.current = true;
+                const factor = 0.15 + 0.85 * Math.max(0, t / FADE_SEC);
+                playerRef.current.setVolume(Math.round(baseVolumeRef.current * factor));
+              } else if (remaining < FADE_SEC && remaining >= 0) {
+                isFadingRef.current = true;
+                const factor = Math.max(0.05, remaining / FADE_SEC);
+                playerRef.current.setVolume(Math.round(baseVolumeRef.current * factor));
+              } else if (isFadingRef.current) {
+                isFadingRef.current = false;
+                playerRef.current.setVolume(baseVolumeRef.current);
+              } else {
+                const currentVol = playerRef.current.getVolume?.();
+                if (typeof currentVol === "number" && currentVol > 0) {
+                  baseVolumeRef.current = currentVol;
+                }
+              }
+            }
+          }
         }
       }
     }, 250);
 
     return () => clearInterval(timer);
   }, []);
+
+  // Restore base volume immediately if smoothFadeEnabled is turned off
+  useEffect(() => {
+    if (!smoothFadeEnabled && isFadingRef.current && readyRef.current && playerRef.current?.setVolume) {
+      isFadingRef.current = false;
+      playerRef.current.setVolume(baseVolumeRef.current);
+    }
+  }, [smoothFadeEnabled]);
 
   // Drift correction heartbeat every 5 seconds in Synced "Listen Together" mode
   useEffect(() => {
