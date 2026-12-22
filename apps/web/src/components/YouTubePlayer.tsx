@@ -100,6 +100,8 @@ interface YouTubePlayerProps {
   sponsorBlockEnabled: boolean;
   smoothFadeEnabled?: boolean;
   muted?: boolean;
+  initialUnlocked?: boolean;
+  hideMobileControls?: boolean;
   fullWidth?: boolean;
   onEnded?: () => void;
   onSkip?: () => void;
@@ -123,6 +125,8 @@ export function YouTubePlayer({
   sponsorBlockEnabled,
   smoothFadeEnabled = false,
   muted = false,
+  initialUnlocked = false,
+  hideMobileControls = false,
   fullWidth = false,
   onEnded,
   onSkip,
@@ -141,7 +145,7 @@ export function YouTubePlayer({
   const baseVolumeRef = useRef(100);
   const isFadingRef = useRef(false);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
-  const [guestUnlocked, setGuestUnlocked] = useState(mode === "host");
+  const [guestUnlocked, setGuestUnlocked] = useState(mode === "host" || initialUnlocked);
   const [audioOnly, setAudioOnly] = useState(false);
   const [keepAwake, setKeepAwake] = useState(false);
   const [wakeLockSupported, setWakeLockSupported] = useState(false);
@@ -620,7 +624,7 @@ export function YouTubePlayer({
         )}
       </div>
 
-      {(wakeLockSupported || (mode === "synced_guest" && guestUnlocked)) && (
+      {!hideMobileControls && (wakeLockSupported || (mode === "synced_guest" && guestUnlocked)) && (
         <div
           className={`${
             mode === "host" ? "flex sm:hidden" : "flex"
