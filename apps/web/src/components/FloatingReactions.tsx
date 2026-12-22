@@ -11,13 +11,13 @@ const REACTION_EMOJIS = ["🔥", "🎵", "💃", "🙌", "❤️", "😂"];
 
 export function ReactionBar({ onSend }: { onSend: (emoji: string) => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="inline-flex items-center gap-0.5 rounded-full bg-zinc-950/70 px-1.5 py-0.5 ring-1 ring-zinc-800/80">
       {REACTION_EMOJIS.map((emoji) => (
         <button
           key={emoji}
           type="button"
           onClick={() => onSend(emoji)}
-          className="rounded-full bg-zinc-900 px-2.5 py-1 text-base ring-1 ring-zinc-800 transition hover:scale-110 hover:bg-zinc-800 active:scale-95"
+          className="flex h-7 w-7 items-center justify-center rounded-full text-sm transition hover:scale-115 hover:bg-zinc-800 active:scale-95"
           title={`Send ${emoji}`}
         >
           {emoji}

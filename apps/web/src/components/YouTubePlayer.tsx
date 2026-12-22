@@ -99,6 +99,7 @@ interface YouTubePlayerProps {
   skipSegments: SkipSegment[];
   sponsorBlockEnabled: boolean;
   smoothFadeEnabled?: boolean;
+  muted?: boolean;
   fullWidth?: boolean;
   onEnded?: () => void;
   onSkip?: () => void;
@@ -121,6 +122,7 @@ export function YouTubePlayer({
   skipSegments,
   sponsorBlockEnabled,
   smoothFadeEnabled = false,
+  muted = false,
   fullWidth = false,
   onEnded,
   onSkip,
@@ -153,6 +155,7 @@ export function YouTubePlayer({
     skipSegments,
     sponsorBlockEnabled,
     smoothFadeEnabled,
+    muted,
     guestUnlocked,
   });
   syncRef.current = {
@@ -164,6 +167,7 @@ export function YouTubePlayer({
     skipSegments,
     sponsorBlockEnabled,
     smoothFadeEnabled,
+    muted,
     guestUnlocked,
   };
 
@@ -220,11 +224,14 @@ export function YouTubePlayer({
               readyRef.current = true;
               const s = syncRef.current;
               if (s.mode === "host") {
+                if (s.muted) player.mute();
+                else player.unMute();
                 if (s.isPlaying) player.playVideo();
                 else player.pauseVideo();
               } else if (s.guestUnlocked) {
                 player.seekTo(computeTargetSec(), true);
-                player.unMute();
+                if (s.muted) player.mute();
+                else player.unMute();
                 if (s.isPlaying) player.playVideo();
                 else player.pauseVideo();
               } else {
@@ -388,6 +395,17 @@ export function YouTubePlayer({
 
     return () => clearInterval(timer);
   }, []);
+
+  // Sync mute state from parent button
+  useEffect(() => {
+    if (!readyRef.current || !playerRef.current) return;
+    if (mode === "synced_guest" && !guestUnlocked) return;
+    if (muted) {
+      playerRef.current.mute();
+    } else {
+      playerRef.current.unMute();
+    }
+  }, [muted, mode, guestUnlocked]);
 
   // Restore base volume immediately if smoothFadeEnabled is turned off
   useEffect(() => {
@@ -563,7 +581,11 @@ export function YouTubePlayer({
   function handleGuestUnlock() {
     setGuestUnlocked(true);
     if (readyRef.current && playerRef.current) {
-      playerRef.current.unMute();
+      if (syncRef.current.muted) {
+        playerRef.current.mute();
+      } else {
+        playerRef.current.unMute();
+      }
       playerRef.current.seekTo(computeTargetSec(), true);
       if (isPlaying) {
         playerRef.current.playVideo();

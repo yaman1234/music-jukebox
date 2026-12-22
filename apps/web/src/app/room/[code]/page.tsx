@@ -10,6 +10,8 @@ import {
   ArrowUp,
   Bot,
   Check,
+  ChevronDown,
+  ChevronUp,
   Coins,
   Copy,
   Crown,
@@ -22,6 +24,7 @@ import {
   MessageCircle,
   MessageSquareHeart,
   Mic2,
+  MoreHorizontal,
   Pause,
   Pin,
   Play,
@@ -33,12 +36,14 @@ import {
   Send,
   Settings,
   SkipForward,
+  Smile,
   Trash2,
   Tv,
   Unlock,
   Users,
   UserX,
   Volume2,
+  VolumeX,
   WifiOff,
   Zap,
 } from "lucide-react";
@@ -89,6 +94,9 @@ export default function RoomPage() {
   const [showQrModal, setShowQrModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
+  const [showMobileExtras, setShowMobileExtras] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
   const [rightTab, setRightTab] = useState<"queue" | "lyrics" | "chat" | "history">("queue");
   const rightTabRef = useRef(rightTab);
   rightTabRef.current = rightTab;
@@ -691,41 +699,179 @@ export default function RoomPage() {
     .slice(0, 3);
 
   return (
-    <main className="mx-auto max-w-7xl px-3 py-4 sm:px-4 sm:py-6 lg:px-8">
-      <header className="mb-5 flex flex-col gap-3 border-b border-zinc-800 pb-4 sm:mb-6 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
-        <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
-          <Link
-            href="/"
-            className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-zinc-300 ring-1 ring-zinc-800 transition hover:bg-zinc-800 hover:text-white"
-            title="Back to Home"
-            aria-label="Back to Home"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-          <div className="min-w-0">
-            <h1 className="break-words text-xl font-bold leading-tight sm:text-2xl">
-              {snapshot.room.name}
-            </h1>
-            <p className="mt-0.5 text-xs text-zinc-400 sm:text-sm">
-              Room Code: <span className="font-mono font-semibold text-violet-400">{roomCode}</span> ·{" "}
-              {snapshot.self.role === "ADMIN"
-                ? "Host"
-                : snapshot.self.role === "CO_HOST"
-                  ? "Co-Host"
-                  : "Guest"}{" "}
-              ({snapshot.self.nickname}) ·{" "}
-              <span className="text-zinc-300">
-                {playbackMode === "SYNCED" ? "Synced Mode" : "Host Speaker"}
-              </span>
-              {snapshot.room.hasPasscode && (
-                <span className="ml-1.5 inline-flex items-center gap-0.5 text-xs text-amber-400">
-                  · <KeyRound className="h-3 w-3" /> Private
+    <main className="mx-auto max-w-7xl px-3 py-3 sm:px-4 sm:py-6 lg:px-8">
+      <header className="mb-4 flex flex-col gap-2.5 border-b border-zinc-800 pb-3 sm:mb-6 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4 sm:pb-4">
+        <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start sm:gap-3">
+          <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
+            <Link
+              href="/"
+              className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-zinc-300 ring-1 ring-zinc-800 transition hover:bg-zinc-800 hover:text-white"
+              title="Back to Home"
+              aria-label="Back to Home"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+            <div className="min-w-0">
+              <h1 className="break-words text-lg font-bold leading-tight sm:text-2xl">
+                {snapshot.room.name}
+              </h1>
+              <p className="mt-0.5 text-[11px] text-zinc-400 sm:text-sm">
+                <span className="font-mono font-semibold text-violet-400">{roomCode}</span> ·{" "}
+                {snapshot.self.role === "ADMIN"
+                  ? "Host"
+                  : snapshot.self.role === "CO_HOST"
+                    ? "Co-Host"
+                    : "Guest"}{" "}
+                <span className="hidden sm:inline">({snapshot.self.nickname}) · </span>
+                <span className="hidden text-zinc-300 sm:inline">
+                  {playbackMode === "SYNCED" ? "Synced Mode" : "Host Speaker"}
                 </span>
-              )}
-            </p>
+                {snapshot.room.hasPasscode && (
+                  <span className="ml-1 inline-flex items-center gap-0.5 text-[11px] text-amber-400 sm:text-xs">
+                    · <KeyRound className="h-3 w-3" /> Private
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+
+          {/* Compact Mobile Header Actions */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:hidden">
+            {votingMode === "TOKENS" && (
+              <div
+                className="flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-500/30"
+                title="Vibe Tokens"
+              >
+                <Zap className="h-3 w-3" /> {snapshot.self.tokensRemaining}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowUsers((u) => !u);
+                setShowMobileMenu(false);
+              }}
+              className={`flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium ring-1 transition ${
+                showUsers
+                  ? "bg-emerald-500/20 text-emerald-300 ring-emerald-500/40"
+                  : "bg-zinc-900 text-zinc-300 ring-zinc-800"
+              }`}
+              aria-label="View active users"
+            >
+              <Users className="h-3.5 w-3.5 text-emerald-400" />
+              <span>{onlineCount}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowMobileMenu((m) => !m)}
+              className={`flex items-center justify-center rounded-full p-2 ring-1 transition ${
+                showMobileMenu || showSettings
+                  ? "bg-violet-600/20 text-violet-300 ring-violet-500/40"
+                  : "bg-zinc-900 text-zinc-300 ring-zinc-800"
+              }`}
+              aria-label="More room options"
+              title="More options"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        {/* Mobile Expandable Room Menu */}
+        {showMobileMenu && (
+          <div className="grid grid-cols-3 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/90 p-2.5 sm:hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setShowQrModal(true);
+                setShowMobileMenu(false);
+              }}
+              className="flex items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-2.5 py-2 text-xs font-medium text-zinc-200 ring-1 ring-zinc-800"
+            >
+              <QrCode className="h-3.5 w-3.5 text-violet-400" /> QR
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleCopyInvite();
+                setShowMobileMenu(false);
+              }}
+              className="flex items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-2.5 py-2 text-xs font-medium text-zinc-200 ring-1 ring-zinc-800"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5 text-violet-400" /> Invite
+                </>
+              )}
+            </button>
+            <Link
+              href={`/room/${roomCode}/tv`}
+              target="_blank"
+              onClick={() => setShowMobileMenu(false)}
+              className="flex items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-2.5 py-2 text-xs font-medium text-zinc-200 ring-1 ring-zinc-800"
+            >
+              <Tv className="h-3.5 w-3.5 text-fuchsia-400" /> TV
+            </Link>
+            {isModerator && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUpdateSettings({ settings: { queueLocked: !settings.queueLocked } })
+                  }
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium ring-1 ${
+                    settings.queueLocked
+                      ? "bg-amber-500/20 text-amber-300 ring-amber-500/40"
+                      : "bg-zinc-950 text-zinc-200 ring-zinc-800"
+                  }`}
+                >
+                  {settings.queueLocked ? (
+                    <>
+                      <Lock className="h-3.5 w-3.5" /> Locked
+                    </>
+                  ) : (
+                    <>
+                      <Unlock className="h-3.5 w-3.5" /> Open
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSettings((s) => !s);
+                    setShowMobileMenu(false);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium ring-1 ${
+                    showSettings
+                      ? "bg-violet-600/20 text-violet-300 ring-violet-500/40"
+                      : "bg-zinc-950 text-zinc-200 ring-zinc-800"
+                  }`}
+                >
+                  <Settings className="h-3.5 w-3.5" /> Rules
+                </button>
+              </>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileMenu(false);
+                  handleEndParty();
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-lg bg-rose-500/15 px-2.5 py-2 text-xs font-medium text-rose-300 ring-1 ring-rose-500/30"
+              >
+                <Power className="h-3.5 w-3.5" /> End
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Desktop Header Actions */}
+        <div className="hidden flex-wrap items-center gap-2 sm:flex">
           {votingMode === "TOKENS" && (
             <div
               className="flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3.5 py-1.5 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/30"
@@ -1256,15 +1402,15 @@ export default function RoomPage() {
       )}
 
       {/* Two-Column Room Layout: Video + Controls on Left, Up Next / Lyrics on Right */}
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,1fr)]">
-        {/* Left Column: Now Playing + Leaderboard + Add Song */}
+      <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,1fr)]">
+        {/* Left Column: Now Playing + Leaderboard */}
         <div className="min-w-0">
           {/* Now Playing */}
-          <section className="mb-5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 sm:mb-6 sm:p-5">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+          <section className="mb-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3 sm:mb-6 sm:p-5">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 sm:mb-3">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-violet-400">
-                  Now Playing (#1)
+                  Now Playing
                 </span>
                 {nowPlaying && (
                   <span
@@ -1279,7 +1425,7 @@ export default function RoomPage() {
                 )}
                 {nowPlaying && settings.sponsorBlockEnabled && nowPlaying.skipSegments.length > 0 && (
                   <span
-                    className="flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-300"
+                    className="hidden items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-300 sm:inline-flex"
                     title="Non-music intros/outros will be auto-skipped"
                   >
                     <Scissors className="h-3 w-3" /> SponsorBlock ({nowPlaying.skipSegments.length})
@@ -1287,10 +1433,35 @@ export default function RoomPage() {
                 )}
               </div>
               {nowPlaying && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                  {hasLocalPlayer && (
+                    <button
+                      type="button"
+                      onClick={() => setIsMuted((m) => !m)}
+                      className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                        isMuted
+                          ? "bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40"
+                          : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                      }`}
+                      title={isMuted ? "Unmute audio" : "Mute audio"}
+                      aria-label={isMuted ? "Unmute audio" : "Mute audio"}
+                    >
+                      {isMuted ? (
+                        <>
+                          <VolumeX className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Muted</span>
+                        </>
+                      ) : (
+                        <>
+                          <Volume2 className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Mute</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                   <button
                     onClick={() => setRightTab((t) => (t === "lyrics" ? "queue" : "lyrics"))}
-                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                    className={`hidden items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition sm:flex ${
                       rightTab === "lyrics"
                         ? "bg-violet-600/25 text-violet-300 ring-1 ring-violet-500/40"
                         : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
@@ -1312,23 +1483,26 @@ export default function RoomPage() {
                       </button>
                       <button
                         onClick={() => handlePlaybackControl(isPlaying ? "pause" : "play")}
-                        className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-700"
+                        className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-medium transition hover:bg-zinc-700 sm:px-3"
                       >
                         {isPlaying ? (
                           <>
-                            <Pause className="h-3.5 w-3.5" /> Pause
+                            <Pause className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Pause</span>
                           </>
                         ) : (
                           <>
-                            <Play className="h-3.5 w-3.5" /> Play
+                            <Play className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Play</span>
                           </>
                         )}
                       </button>
                       <button
                         onClick={() => handlePlaybackControl("skip")}
-                        className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-700"
+                        className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-medium transition hover:bg-zinc-700 sm:px-3"
                       >
-                        <SkipForward className="h-3.5 w-3.5" /> Skip
+                        <SkipForward className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Skip</span>
                       </button>
                     </>
                   )}
@@ -1337,7 +1511,7 @@ export default function RoomPage() {
             </div>
             {nowPlaying ? (
               <>
-                <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-3 sm:gap-4">
                   {isAdmin || playbackMode === "SYNCED" ? (
                     <YouTubePlayer
                       key={isAdmin ? "host" : "synced_guest"}
@@ -1354,6 +1528,7 @@ export default function RoomPage() {
                       skipSegments={nowPlaying.skipSegments}
                       sponsorBlockEnabled={settings.sponsorBlockEnabled}
                       smoothFadeEnabled={settings.smoothFadeEnabled}
+                      muted={isMuted}
                       onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
                       onSkip={isAdmin ? () => handlePlaybackControl("skip") : undefined}
                       onError={isAdmin ? handlePlayerError : undefined}
@@ -1394,7 +1569,7 @@ export default function RoomPage() {
                     )}
 
                     {durationSec > 0 && (
-                      <div className="mt-4">
+                      <div className={`${hasLocalPlayer ? "hidden sm:block" : "block"} mt-3 sm:mt-4`}>
                         <div
                           onClick={handleSeekClick}
                           className={`h-2 w-full overflow-hidden rounded-full bg-zinc-800 ${
@@ -1414,17 +1589,43 @@ export default function RoomPage() {
                       </div>
                     )}
 
-                    <div className="mt-4">
+                    {/* Mobile Toggle for Reactions & Skip Vote (keeps focus on Now Playing, Lyrics & Queue) */}
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileExtras((v) => !v)}
+                      className="mt-2.5 flex w-full items-center justify-between rounded-xl border border-zinc-800/70 bg-zinc-950/50 px-3 py-1.5 text-xs font-medium text-zinc-400 sm:hidden"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Smile className="h-3.5 w-3.5 text-amber-400" />
+                        <span>React &amp; Skip</span>
+                        {snapshot.skipState.skipCount > 0 && (
+                          <span className="rounded-full bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-300">
+                            {snapshot.skipState.skipCount}/{snapshot.skipState.requiredNetSkips}
+                          </span>
+                        )}
+                      </span>
+                      {showMobileExtras ? (
+                        <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+                      )}
+                    </button>
+
+                    {/* Compact Single-Row Reactions + Skip Bar */}
+                    <div
+                      className={`${
+                        showMobileExtras ? "flex" : "hidden"
+                      } mt-2.5 flex-wrap items-center justify-between gap-2 border-t border-zinc-800/60 pt-2.5 sm:mt-3 sm:flex sm:pt-3`}
+                    >
                       <ReactionBar onSend={handleSendReaction} />
+                      <SkipTugOfWar
+                        skipState={snapshot.skipState}
+                        myChoice={mySkipChoice}
+                        onVote={handleSkipVote}
+                      />
                     </div>
                   </div>
                 </div>
-
-                <SkipTugOfWar
-                  skipState={snapshot.skipState}
-                  myChoice={mySkipChoice}
-                  onVote={handleSkipVote}
-                />
               </>
             ) : (
               <div className="flex aspect-video w-full flex-col items-center justify-center rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 p-6 text-center">
@@ -1436,26 +1637,20 @@ export default function RoomPage() {
             )}
           </section>
 
-          {/* DJ Karma Leaderboard Strip */}
+          {/* Subtle Inline Top DJs Strip (Desktop) */}
           {leaderboard.length > 0 && (
-            <section className="flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 px-4 py-3">
-              <span className="mr-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
-                <Crown className="h-3.5 w-3.5" /> Top DJs
+            <div className="hidden flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-zinc-400 sm:flex">
+              <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-amber-400/90">
+                <Crown className="h-3 w-3" /> Top DJs
               </span>
               {leaderboard.map((dj, idx) => (
-                <span
-                  key={dj.id}
-                  className={`rounded-full px-3 py-1 text-xs font-medium ${
-                    idx === 0
-                      ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/40"
-                      : "bg-zinc-800/80 text-zinc-300"
-                  }`}
-                >
+                <span key={dj.id} className={idx === 0 ? "font-medium text-amber-200" : "text-zinc-400"}>
                   {idx === 0 ? "👑 " : `#${idx + 1} `}
-                  {dj.nickname} · {dj.karmaScore}
+                  {dj.nickname}
+                  <span className="ml-1 font-mono text-[10px] text-zinc-500">({dj.karmaScore})</span>
                 </span>
               ))}
-            </section>
+            </div>
           )}
         </div>
 
@@ -1475,13 +1670,13 @@ export default function RoomPage() {
             <button
               type="button"
               onClick={() => setRightTab("queue")}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+              className={`flex flex-[1.3] items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition sm:flex-1 ${
                 rightTab === "queue"
                   ? "bg-violet-600 text-white shadow-sm"
                   : "text-zinc-400 hover:text-white"
               }`}
             >
-              <span>Up Next</span>
+              <span>Queue</span>
               <span
                 className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
                   rightTab === "queue" ? "bg-white/20 text-white" : "bg-zinc-800 text-zinc-400"
@@ -1494,7 +1689,7 @@ export default function RoomPage() {
               type="button"
               onClick={() => setRightTab("lyrics")}
               disabled={!nowPlaying}
-              className={`flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition disabled:opacity-40 ${
+              className={`flex flex-[1.2] items-center justify-center gap-1 rounded-lg px-2.5 py-2 text-xs font-semibold transition disabled:opacity-40 sm:flex-1 ${
                 rightTab === "lyrics"
                   ? "bg-violet-600 text-white shadow-sm"
                   : "text-zinc-400 hover:text-white"
@@ -1506,11 +1701,13 @@ export default function RoomPage() {
             <button
               type="button"
               onClick={() => setRightTab("chat")}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${
+              className={`flex flex-[0.8] items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition sm:flex-1 ${
                 rightTab === "chat"
                   ? "bg-violet-600 text-white shadow-sm"
                   : "text-zinc-400 hover:text-white"
               }`}
+              title="Live Room Chat"
+              aria-label="Live Room Chat"
             >
               <span className="relative inline-flex">
                 <MessageCircle className="h-3.5 w-3.5" />
@@ -1520,16 +1717,18 @@ export default function RoomPage() {
                   </span>
                 )}
               </span>
-              <span>Chat</span>
+              <span className="hidden sm:inline">Chat</span>
             </button>
             <button
               type="button"
               onClick={() => setRightTab("history")}
-              className={`flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition ${
+              className={`flex flex-[0.8] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition sm:flex-1 ${
                 rightTab === "history"
                   ? "bg-violet-600 text-white shadow-sm"
                   : "text-zinc-400 hover:text-white"
               }`}
+              title="Song History"
+              aria-label="Song History"
             >
               <History className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">History</span>
