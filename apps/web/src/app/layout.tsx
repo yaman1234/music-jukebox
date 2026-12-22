@@ -3,13 +3,14 @@ import "./globals.css";
 import { ScrollNavButtons } from "@/components/ScrollNavButtons";
 
 export const metadata: Metadata = {
-  title: "VibeQueue — Collaborative YouTube Jukebox",
-  description: "Create a group playlist, add YouTube tracks, and vote on what plays next in real time.",
+  title: "HamroDhun — Collaborative YouTube Jukebox",
+  description:
+    "HamroDhun (Our Tune) — Create a shared music room, queue YouTube tracks from any phone, and vote on what plays next in real time.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "VibeQueue",
+    title: "HamroDhun",
   },
   icons: {
     icon: "/icon.svg",

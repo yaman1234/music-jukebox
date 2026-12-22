@@ -1,7 +1,7 @@
 {
-  "name": "VibeQueue — Collaborative YouTube Jukebox",
-  "short_name": "VibeQueue",
-  "description": "Host a YouTube playlist, let everyone add songs, and vote on what plays next in real time.",
+  "name": "HamroDhun — Collaborative YouTube Jukebox",
+  "short_name": "HamroDhun",
+  "description": "Host a shared YouTube music room, let everyone add songs, and vote on what plays next in real time.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09090b",
