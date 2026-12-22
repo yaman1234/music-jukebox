@@ -648,9 +648,36 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
   }, 5 * 60 * 1000);
   cleanupInterval.unref();
 
+  // Advance playback server-side for unattended rooms with keepPlayingWhenEmpty enabled
+  const unattendedPlaybackInterval = setInterval(() => {
+    const updates = store.advanceUnattendedRooms();
+    for (const u of updates) {
+      io.to(u.code).emit("playback:updated", {
+        playback: store.getClientPlayback(u.state),
+        serverNowMs: Date.now(),
+      });
+      io.to(u.code).emit("queue:updated", {
+        queue: store.getClientQueue(u.state),
+        history: store.getClientHistory(u.state),
+      });
+      io.to(u.code).emit("skip:updated", { skipState: store.getSkipState(u.state) });
+      io.to(u.code).emit("room:participants", {
+        participants: [...u.state.participants.values()],
+      });
+      if (u.mysteryReveal) {
+        io.to(u.code).emit("room:mystery_reveal", u.mysteryReveal);
+      }
+      if (u.needsAutoDj) {
+        triggerAutoDj(u.code);
+      }
+    }
+  }, 5000);
+  unattendedPlaybackInterval.unref();
+
   const close = async () => {
     clearInterval(refillInterval);
     clearInterval(cleanupInterval);
+    clearInterval(unattendedPlaybackInterval);
     io.close();
     await app.close();
   };

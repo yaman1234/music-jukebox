@@ -13,6 +13,7 @@ export interface RoomSettings {
   autoDjEnabled: boolean;
   mysteryMode: boolean;
   keepActive: boolean;
+  keepPlayingWhenEmpty: boolean;
   smoothFadeEnabled: boolean;
 }
 

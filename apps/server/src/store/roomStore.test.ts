@@ -404,5 +404,18 @@ describe("RoomStore core logic", () => {
     // Smooth fade setting toggles cleanly
     store.updateSettings(room.code, host.id, { settings: { smoothFadeEnabled: true } });
     expect(store.getRoom(room.code)?.room.settings.smoothFadeEnabled).toBe(true);
+
+    // Keep Playing When Empty prevents pause on host disconnect and advances unattended tracks
+    expect(room.settings.keepPlayingWhenEmpty).toBe(false);
+    store.updateSettings(room.code, host.id, { settings: { keepPlayingWhenEmpty: true } });
+    const disc = store.setDisconnected(room.code, host.id);
+    expect(disc?.playbackPaused).toBe(false);
+    expect(store.getRoom(room.code)?.playback.isPlaying).toBe(true);
+
+    // Simulate track duration elapsed -> advanceUnattendedRooms promotes next track automatically
+    const futureMs = Date.now() + 250 * 1000;
+    const advanced = store.advanceUnattendedRooms(futureMs);
+    expect(advanced.some((a) => a.code === room.code)).toBe(true);
+    expect(store.getRoom(room.code)?.playback.nowPlaying?.id).toBe(s3.item.id);
   });
 });

@@ -67,6 +67,7 @@ const DEFAULT_SETTINGS: RoomSettings = {
   autoDjEnabled: false,
   mysteryMode: false,
   keepActive: false,
+  keepPlayingWhenEmpty: false,
   smoothFadeEnabled: false,
 };
 
@@ -365,7 +366,11 @@ export class RoomStore {
     let graceEndsAtMs: number | undefined;
 
     if (isHost && state.room.status === "ACTIVE") {
-      if (state.playback.isPlaying && state.room.playbackMode === "HOST_ONLY") {
+      if (
+        state.playback.isPlaying &&
+        state.room.playbackMode === "HOST_ONLY" &&
+        !state.room.settings.keepPlayingWhenEmpty
+      ) {
         const nowMs = Date.now();
         state.playback.offsetSec =
           state.playback.offsetSec + (nowMs - state.playback.startedAtServerMs) / 1000;
@@ -401,6 +406,7 @@ export class RoomStore {
     for (const [code, state] of this.rooms.entries()) {
       if (state.room.status !== "ACTIVE") continue;
       if (state.room.settings.keepActive) continue;
+      if (state.room.settings.keepPlayingWhenEmpty && state.playback.isPlaying) continue;
       const onlineCount = [...state.participants.values()].filter((p) => p.isConnected).length;
       if (onlineCount > 0) {
         state.emptySinceMs = undefined;
@@ -428,6 +434,49 @@ export class RoomStore {
     }
 
     return endedCodes;
+  }
+
+  /**
+   * Advances tracks server-side for rooms with keepPlayingWhenEmpty enabled
+   * when no active Host player has reported track end yet.
+   */
+  advanceUnattendedRooms(nowMs = Date.now()): Array<{
+    code: string;
+    state: InternalRoomState;
+    mysteryReveal?: { trackTitle: string; addedByNickname: string; bonusKarma: number };
+    needsAutoDj: boolean;
+  }> {
+    const advanced: Array<{
+      code: string;
+      state: InternalRoomState;
+      mysteryReveal?: { trackTitle: string; addedByNickname: string; bonusKarma: number };
+      needsAutoDj: boolean;
+    }> = [];
+
+    for (const [code, state] of this.rooms.entries()) {
+      if (state.room.status !== "ACTIVE") continue;
+      if (!state.room.settings.keepPlayingWhenEmpty) continue;
+      if (!state.playback.isPlaying || !state.playback.nowPlaying) continue;
+
+      const dur = state.playback.nowPlaying.durationSec;
+      if (dur <= 0) continue;
+
+      const elapsed =
+        state.playback.offsetSec + Math.max(0, (nowMs - state.playback.startedAtServerMs) / 1000);
+      if (elapsed >= dur + 2) {
+        const res = this.advanceToNext(code, "PLAYED");
+        if (!("error" in res)) {
+          advanced.push({
+            code,
+            state: res.state,
+            mysteryReveal: res.mysteryReveal,
+            needsAutoDj: res.needsAutoDj,
+          });
+        }
+      }
+    }
+
+    return advanced;
   }
 
   async addSong(

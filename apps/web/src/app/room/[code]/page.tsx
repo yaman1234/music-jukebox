@@ -1114,6 +1114,32 @@ export default function RoomPage() {
             </button>
           </div>
 
+          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <Radio className="h-3.5 w-3.5 text-emerald-400" /> Keep Playing When Empty
+              </p>
+              <p className="text-xs text-zinc-500">
+                Keep the timeline and queue advancing like a live radio even when everyone disconnects.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateSettings({
+                  settings: { keepPlayingWhenEmpty: !settings.keepPlayingWhenEmpty },
+                })
+              }
+              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                settings.keepPlayingWhenEmpty
+                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                  : "bg-zinc-800 text-zinc-400"
+              }`}
+            >
+              {settings.keepPlayingWhenEmpty ? "Yes" : "No"}
+            </button>
+          </div>
+
           <div className="grid gap-4 border-t border-zinc-800/80 pt-3 sm:grid-cols-3">
             <div className="flex flex-col gap-2 text-xs text-zinc-400">
               <div className="flex items-center justify-between gap-2">
