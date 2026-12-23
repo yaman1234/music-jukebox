@@ -838,7 +838,7 @@ export default function RoomPage() {
     .slice(0, 3);
 
   return (
-    <main className="mx-auto max-w-7xl px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6">
+    <main className="mx-auto max-w-7xl overflow-x-clip px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6">
       <header className="mb-3 flex flex-col gap-2 border-b border-zinc-800 pb-2.5 sm:mb-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pb-3">
         <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start sm:gap-3">
           <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">

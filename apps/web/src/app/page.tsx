@@ -440,7 +440,7 @@ export default function HomePage() {
   }
 
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+    <main className="min-h-screen overflow-x-clip bg-zinc-950 text-zinc-100">
       {/* Full-Bleed Atmospheric Hero */}
       <section className="relative overflow-hidden border-b border-zinc-800/80">
         {/* Background Image + Gradient Scrim */}
@@ -1142,23 +1142,27 @@ export default function HomePage() {
         </footer>
       </div>
 
-      {/* Create Room Modal */}
+      {/* Create Room Modal (scrollable flex-col so full modal & submit buttons always fit on phones) */}
       {showCreateModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm sm:p-4"
           onClick={() => setShowCreateModal(false)}
         >
-          <div
-            className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl sm:p-6"
+          <form
+            onSubmit={handleCreateRoom}
+            className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-4 flex items-center justify-between">
+            {/* Sticky Header */}
+            <div className="flex shrink-0 items-center justify-between border-b border-zinc-800 px-4 py-3 sm:px-5 sm:py-3.5">
               <div className="flex items-center gap-2">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-600/20 text-violet-400 ring-1 ring-violet-500/40">
                   <Radio className="h-4 w-4" />
                 </span>
                 <div>
-                  <h2 className="text-base font-bold text-white">Create a Music Room</h2>
+                  <h2 className="text-sm font-bold text-white sm:text-base">
+                    {roomType === "personal" ? "Create Personal Playlist" : "Create a Music Room"}
+                  </h2>
                   <p className="text-[11px] text-zinc-400">Start playing in seconds</p>
                 </div>
               </div>
@@ -1172,13 +1176,14 @@ export default function HomePage() {
               </button>
             </div>
 
-            {createError && (
-              <div className="mb-4 rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
-                {createError}
-              </div>
-            )}
+            {/* Scrollable Body */}
+            <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3.5 sm:px-5 sm:py-4">
+              {createError && (
+                <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
+                  {createError}
+                </div>
+              )}
 
-            <form onSubmit={handleCreateRoom} className="flex flex-col gap-3.5">
               {/* Party Room vs Personal Playlist Selector */}
               <div className="grid grid-cols-2 rounded-xl bg-zinc-950 p-1 ring-1 ring-zinc-800">
                 <button
@@ -1204,7 +1209,7 @@ export default function HomePage() {
                   <Repeat className="h-3.5 w-3.5" /> Personal Playlist
                 </button>
               </div>
-              <p className="-mt-1 text-[11px] leading-relaxed text-zinc-400">
+              <p className="text-[11px] leading-relaxed text-zinc-400">
                 {roomType === "personal"
                   ? "Unlisted from public Active Rooms, loops your tracks automatically, and stays saved forever via your custom code."
                   : "Public collaborative room where friends join, add songs, and vote live."}
@@ -1216,7 +1221,6 @@ export default function HomePage() {
                 </label>
                 <input
                   type="text"
-                  autoFocus
                   placeholder={
                     roomType === "personal"
                       ? "e.g. Late Night Chill, Gym Hits"
@@ -1224,54 +1228,56 @@ export default function HomePage() {
                   }
                   value={roomName}
                   onChange={(e) => setRoomName(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-violet-500"
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2 text-sm text-white outline-none focus:border-violet-500"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-zinc-400">
-                  Custom Room Code (Optional — easy to reopen anywhere)
+                  Custom Room Code (Optional)
                 </label>
                 <input
                   type="text"
                   maxLength={20}
-                  placeholder="e.g. ROBO-CHILL (leave blank for random)"
+                  placeholder="e.g. ROBO-CHILL (blank for random)"
                   value={customCode}
                   onChange={(e) =>
                     setCustomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ""))
                   }
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 font-mono text-sm uppercase text-white outline-none focus:border-violet-500"
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2 font-mono text-sm uppercase text-white outline-none focus:border-violet-500"
                 />
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-400">
-                  Your Nickname
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Alex"
-                  value={hostNickname}
-                  onChange={(e) => setHostNickname(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-violet-500"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-400">
-                  Private Passcode (Optional)
-                </label>
-                <div className="relative">
-                  <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-400">
+                    Your Nickname
+                  </label>
                   <input
                     type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    placeholder="Optional 4-digit PIN"
-                    value={passcode}
-                    onChange={(e) => setPasscode(e.target.value.replace(/\s+/g, ""))}
-                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 py-2.5 pl-10 pr-3.5 text-sm text-white outline-none focus:border-violet-500"
+                    placeholder="e.g. Alex"
+                    value={hostNickname}
+                    onChange={(e) => setHostNickname(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2 text-sm text-white outline-none focus:border-violet-500"
                   />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-400">
+                    4-Digit PIN (Optional)
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="Optional PIN"
+                      value={passcode}
+                      onChange={(e) => setPasscode(e.target.value.replace(/\s+/g, ""))}
+                      className="w-full rounded-xl border border-zinc-700 bg-zinc-950 py-2 pl-9 pr-3 text-sm text-white outline-none focus:border-violet-500"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1301,33 +1307,39 @@ export default function HomePage() {
                   })}
                 </div>
               </div>
+            </div>
 
-              <div className="mt-2 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-2.5 text-sm font-medium text-zinc-300 transition hover:bg-zinc-800"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
-                >
-                  {creating ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" /> Creating...
-                    </>
-                  ) : (
-                    <>
-                      <Radio className="h-4 w-4" /> Create Room
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
+            {/* Sticky Footer */}
+            <div className="flex shrink-0 items-center gap-2 border-t border-zinc-800 px-4 py-3 sm:px-5">
+              <button
+                type="button"
+                onClick={() => setShowCreateModal(false)}
+                className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-2 text-sm font-medium text-zinc-300 transition hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creating}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white transition disabled:opacity-50 ${
+                  roomType === "personal"
+                    ? "bg-emerald-600 hover:bg-emerald-500"
+                    : "bg-violet-600 hover:bg-violet-500"
+                }`}
+              >
+                {creating ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" /> Creating...
+                  </>
+                ) : (
+                  <>
+                    <Radio className="h-4 w-4" />{" "}
+                    {roomType === "personal" ? "Create Playlist" : "Create Room"}
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </main>

@@ -30,7 +30,7 @@ export function QrInviteModal({ roomCode, roomName, inviteUrl, onClose }: QrInvi
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-center shadow-2xl"
+        className="relative max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-5 text-center shadow-2xl sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <button
