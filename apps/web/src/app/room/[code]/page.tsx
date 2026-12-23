@@ -2200,32 +2200,30 @@ export default function RoomPage() {
                   })}
                   </ul>
 
-                  {/* Floating Queue Scroll-to-Top / Scroll-to-Bottom Controls */}
-                  {queueScrollNav.visible && (
-                    <div className="pointer-events-none absolute bottom-3 right-3 z-20 flex flex-col gap-1.5">
-                      {queueScrollNav.canUp && (
-                        <button
-                          type="button"
-                          onClick={() => scrollQueueTo("top")}
-                          className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full border border-zinc-700 bg-zinc-900/95 text-zinc-200 shadow-lg backdrop-blur-md transition hover:border-violet-500 hover:bg-violet-600 hover:text-white"
-                          title="Scroll queue to top"
-                          aria-label="Scroll queue to top"
-                        >
-                          <ArrowUp className="h-4 w-4" />
-                        </button>
-                      )}
-                      {queueScrollNav.canDown && (
-                        <button
-                          type="button"
-                          onClick={() => scrollQueueTo("bottom")}
-                          className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full border border-zinc-700 bg-zinc-900/95 text-zinc-200 shadow-lg backdrop-blur-md transition hover:border-violet-500 hover:bg-violet-600 hover:text-white"
-                          title="Scroll queue to bottom"
-                          aria-label="Scroll queue to bottom"
-                        >
-                          <ArrowDown className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
+                  {/* Floating Queue Scroll-to-Top (top center) & Scroll-to-Bottom (bottom center) */}
+                  {queueScrollNav.visible && queueScrollNav.canUp && (
+                    <button
+                      type="button"
+                      onClick={() => scrollQueueTo("top")}
+                      className="absolute left-1/2 top-2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-violet-500/40 bg-zinc-900/95 px-3 py-1 text-[11px] font-semibold text-zinc-100 shadow-lg backdrop-blur-md transition hover:bg-violet-600 hover:text-white"
+                      title="Scroll queue to top"
+                      aria-label="Scroll queue to top"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                      <span>Top</span>
+                    </button>
+                  )}
+                  {queueScrollNav.visible && queueScrollNav.canDown && (
+                    <button
+                      type="button"
+                      onClick={() => scrollQueueTo("bottom")}
+                      className="absolute bottom-2 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-violet-500/40 bg-zinc-900/95 px-3 py-1 text-[11px] font-semibold text-zinc-100 shadow-lg backdrop-blur-md transition hover:bg-violet-600 hover:text-white"
+                      title="Scroll queue to bottom"
+                      aria-label="Scroll queue to bottom"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                      <span>Bottom</span>
+                    </button>
                   )}
                 </div>
               )}
