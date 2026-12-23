@@ -491,11 +491,16 @@ export function YouTubePlayer({
           }
         }, 300);
       } else {
-        // Returning from background/lock screen: resync immediately to live position
-        const target = computeTargetSec();
-        const current = playerRef.current.getCurrentTime?.() ?? 0;
-        if (Math.abs(current - target) > 1.5) {
-          playerRef.current.seekTo(target, true);
+        // Returning from another tab / lock screen:
+        // - For Host: the Host's player IS the source of truth, so NEVER seek backward/jump;
+        //   only resume if the browser paused it while playback should be active.
+        // - For Synced Guests: resync to the Host's live position only if drift is noticeable.
+        if (s.mode === "synced_guest") {
+          const target = computeTargetSec();
+          const current = playerRef.current.getCurrentTime?.() ?? 0;
+          if (Math.abs(current - target) > 2.5) {
+            playerRef.current.seekTo(target, true);
+          }
         }
         if (playerRef.current.getPlayerState?.() !== 1) {
           playerRef.current.playVideo();
