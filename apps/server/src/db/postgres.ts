@@ -30,7 +30,25 @@ function isLocalDatabaseUrl(url: string): boolean {
 
 export class PostgresPersistence {
   private pool: Pool | null = null;
+  private writeQueues = new Map<string, Promise<void>>();
   public enabled = false;
+
+  private enqueueRoomWrite(roomId: string, label: string, task: () => Promise<unknown>): void {
+    const prev = this.writeQueues.get(roomId) ?? Promise.resolve();
+    const next = prev
+      .then(() => task())
+      .then(() => undefined)
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[db] ${label} failed:`, msg);
+      });
+    this.writeQueues.set(roomId, next);
+    void next.finally(() => {
+      if (this.writeQueues.get(roomId) === next) {
+        this.writeQueues.delete(roomId);
+      }
+    });
+  }
 
   async init(): Promise<{ connected: boolean; error?: string }> {
     const databaseUrl = process.env.DATABASE_URL?.trim();
@@ -165,6 +183,8 @@ export class PostgresPersistence {
         keepActive: rawSettings.keepActive ?? false,
         keepPlayingWhenEmpty: rawSettings.keepPlayingWhenEmpty ?? false,
         smoothFadeEnabled: rawSettings.smoothFadeEnabled ?? false,
+        unlisted: rawSettings.unlisted ?? false,
+        loopPlaylist: rawSettings.loopPlaylist ?? false,
       },
       hasPasscode: Boolean(passcodeHash),
       status: r.status as RoomStatus,
@@ -218,8 +238,9 @@ export class PostgresPersistence {
 
   saveRoom(room: Room, passcodeHash?: string): void {
     if (!this.pool || !this.enabled) return;
-    this.pool
-      .query(
+    const pool = this.pool;
+    this.enqueueRoomWrite(room.id, "saveRoom", () =>
+      pool.query(
         `INSERT INTO rooms (id, code, name, host_participant_id, playback_mode, voting_mode, settings, passcode_hash, status, created_at, ended_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          ON CONFLICT (id) DO UPDATE SET
@@ -244,13 +265,14 @@ export class PostgresPersistence {
           room.endedAt ?? null,
         ]
       )
-      .catch((err) => console.error("[db] saveRoom failed:", err.message));
+    );
   }
 
   saveParticipant(participant: Participant, guestTokenHash: string): void {
     if (!this.pool || !this.enabled) return;
-    this.pool
-      .query(
+    const pool = this.pool;
+    this.enqueueRoomWrite(participant.roomId, "saveParticipant", () =>
+      pool.query(
         `INSERT INTO participants (id, room_id, nickname, role, guest_token_hash, tokens_remaining, karma_score, joined_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
          ON CONFLICT (id) DO UPDATE SET
@@ -269,13 +291,14 @@ export class PostgresPersistence {
           participant.joinedAt,
         ]
       )
-      .catch((err) => console.error("[db] saveParticipant failed:", err.message));
+    );
   }
 
   saveQueueItem(item: QueueItem): void {
     if (!this.pool || !this.enabled) return;
-    this.pool
-      .query(
+    const pool = this.pool;
+    this.enqueueRoomWrite(item.roomId, "saveQueueItem", () =>
+      pool.query(
         `INSERT INTO queue_items (
            id, room_id, youtube_video_id, title, channel_name, thumbnail_url,
            duration_sec, skip_segments, added_by_participant_id, added_by_nickname,
@@ -307,7 +330,7 @@ export class PostgresPersistence {
           item.playedAt ?? null,
         ]
       )
-      .catch((err) => console.error("[db] saveQueueItem failed:", err.message));
+    );
   }
 
   deleteQueueItem(id: string): void {

@@ -113,11 +113,21 @@ export class RoomStore {
       participantIdToTokenHash.set(participant.id, guestTokenHash);
     }
 
-    const playingItem = entry.items.find((i) => i.status === "PLAYING") ?? null;
+    let playingItem = entry.items.find((i) => i.status === "PLAYING") ?? null;
     const queuedItems = sortQueue(entry.items.filter((i) => i.status === "QUEUED"));
     const historyItems = entry.items.filter(
       (i) => i.status === "PLAYED" || i.status === "SKIPPED" || i.status === "REMOVED"
     );
+
+    // Self-heal: if no track is PLAYING but queued tracks exist, promote the top track
+    if (!playingItem && queuedItems.length > 0) {
+      playingItem = queuedItems.shift() ?? null;
+      if (playingItem) {
+        playingItem.status = "PLAYING";
+        playingItem.playedAt = playingItem.playedAt ?? new Date().toISOString();
+        this.db?.saveQueueItem(playingItem);
+      }
+    }
 
     const state: InternalRoomState = {
       room: entry.room,
