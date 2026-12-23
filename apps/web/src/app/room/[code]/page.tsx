@@ -48,6 +48,7 @@ import {
   Volume2,
   VolumeX,
   WifiOff,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -349,6 +350,15 @@ export default function RoomPage() {
       });
     }
   }, [rightTab, snapshot?.chatMessages?.length]);
+
+  useEffect(() => {
+    if (!showSettings) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowSettings(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showSettings]);
 
   function handleJoinWithNickname(e: React.FormEvent) {
     e.preventDefault();
@@ -1028,383 +1038,419 @@ export default function RoomPage() {
         </div>
       </header>
 
-      {/* Host / Co-Host Room Settings Drawer */}
+      {/* Host / Co-Host Room Rules Modal (overlay — never shifts or scrolls the page) */}
       {isModerator && showSettings && (
-        <section className="mb-6 space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Playback Mode
-              </p>
-              <p className="text-xs text-zinc-500">
-                Play audio only on your device or synced on everyone&apos;s device.
-              </p>
-            </div>
-            <div className="flex rounded-xl bg-zinc-950 p-1 ring-1 ring-zinc-800">
-              <button
-                type="button"
-                onClick={() => handleUpdateSettings({ playbackMode: "HOST_ONLY" })}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                  playbackMode === "HOST_ONLY"
-                    ? "bg-violet-600 text-white"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                <Radio className="h-3.5 w-3.5" /> Host Speaker
-              </button>
-              <button
-                type="button"
-                onClick={() => handleUpdateSettings({ playbackMode: "SYNCED" })}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                  playbackMode === "SYNCED"
-                    ? "bg-violet-600 text-white"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                <Headphones className="h-3.5 w-3.5" /> Synced Mode
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-3">
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <Coins className="h-3.5 w-3.5 text-amber-400" /> Voting Economy
-              </p>
-              <p className="text-xs text-zinc-500">
-                Classic (1 upvote/downvote) or Vibe Tokens (Super-Boost tracks, +1 token every 3m).
-              </p>
-            </div>
-            <div className="flex rounded-xl bg-zinc-950 p-1 ring-1 ring-zinc-800">
-              <button
-                type="button"
-                onClick={() => handleUpdateSettings({ votingMode: "CLASSIC" })}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                  votingMode === "CLASSIC"
-                    ? "bg-violet-600 text-white"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                Classic
-              </button>
-              <button
-                type="button"
-                onClick={() => handleUpdateSettings({ votingMode: "TOKENS" })}
-                className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                  votingMode === "TOKENS"
-                    ? "bg-amber-500 text-zinc-950"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                <Zap className="h-3.5 w-3.5" /> Vibe Tokens
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <Scissors className="h-3.5 w-3.5 text-emerald-400" /> SponsorBlock Auto-Trim
-              </p>
-              <p className="text-xs text-zinc-500">
-                Automatically skip non-music intros, talking, and outros.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSettings({
-                  settings: { sponsorBlockEnabled: !settings.sponsorBlockEnabled },
-                })
-              }
-              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
-                settings.sponsorBlockEnabled
-                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
-                  : "bg-zinc-800 text-zinc-400"
-              }`}
-            >
-              {settings.sponsorBlockEnabled ? "Enabled" : "Disabled"}
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <Bot className="h-3.5 w-3.5 text-violet-400" /> Auto-DJ Filler
-              </p>
-              <p className="text-xs text-zinc-500">
-                When the queue runs empty, automatically queue 2 related tracks so music never stops.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSettings({
-                  settings: { autoDjEnabled: !settings.autoDjEnabled },
-                })
-              }
-              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
-                settings.autoDjEnabled
-                  ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-500/40"
-                  : "bg-zinc-800 text-zinc-400"
-              }`}
-            >
-              {settings.autoDjEnabled ? "Enabled" : "Disabled"}
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <EyeOff className="h-3.5 w-3.5 text-fuchsia-400" /> Blind / Mystery Mode (Aux Roulette)
-              </p>
-              <p className="text-xs text-zinc-500">
-                Hide who queued each song until it finishes playing (+10 bonus DJ Karma if not skipped!).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSettings({
-                  settings: { mysteryMode: !settings.mysteryMode },
-                })
-              }
-              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
-                settings.mysteryMode
-                  ? "bg-fuchsia-500/20 text-fuchsia-300 ring-1 ring-fuchsia-500/40"
-                  : "bg-zinc-800 text-zinc-400"
-              }`}
-            >
-              {settings.mysteryMode ? "Enabled" : "Disabled"}
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <Volume2 className="h-3.5 w-3.5 text-indigo-400" /> Smooth Fade-In / Fade-Out
-              </p>
-              <p className="text-xs text-zinc-500">
-                Gradually fade out the last 3 seconds and fade in the next track for DJ transitions.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSettings({
-                  settings: { smoothFadeEnabled: !settings.smoothFadeEnabled },
-                })
-              }
-              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
-                settings.smoothFadeEnabled
-                  ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40"
-                  : "bg-zinc-800 text-zinc-400"
-              }`}
-            >
-              {settings.smoothFadeEnabled ? "Enabled" : "Disabled"}
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <Repeat className="h-3.5 w-3.5 text-emerald-400" /> Loop Playlist
-              </p>
-              <p className="text-xs text-zinc-500">
-                Automatically loop through this room&apos;s played songs when Up Next finishes (great for Personal Playlists).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSettings({
-                  settings: { loopPlaylist: !settings.loopPlaylist },
-                })
-              }
-              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
-                settings.loopPlaylist
-                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
-                  : "bg-zinc-800 text-zinc-400"
-              }`}
-            >
-              {settings.loopPlaylist ? "Yes" : "No"}
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <EyeOff className="h-3.5 w-3.5 text-zinc-400" /> Unlisted Room
-              </p>
-              <p className="text-xs text-zinc-500">
-                Hide this room from the public Active Rooms list on the Home screen (still joinable by link or code).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSettings({
-                  settings: { unlisted: !settings.unlisted },
-                })
-              }
-              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
-                settings.unlisted
-                  ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-500/40"
-                  : "bg-zinc-800 text-zinc-400"
-              }`}
-            >
-              {settings.unlisted ? "Yes" : "No"}
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <Pin className="h-3.5 w-3.5 text-sky-400" /> Keep Active
-              </p>
-              <p className="text-xs text-zinc-500">
-                Keep this room listed under public Active Rooms on the home screen even when 0 users are online.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSettings({
-                  settings: { keepActive: !settings.keepActive },
-                })
-              }
-              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
-                settings.keepActive
-                  ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40"
-                  : "bg-zinc-800 text-zinc-400"
-              }`}
-            >
-              {settings.keepActive ? "Yes" : "No"}
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                <Radio className="h-3.5 w-3.5 text-emerald-400" /> Keep Playing When Empty
-              </p>
-              <p className="text-xs text-zinc-500">
-                Keep the timeline and queue advancing like a live radio even when everyone disconnects.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                handleUpdateSettings({
-                  settings: { keepPlayingWhenEmpty: !settings.keepPlayingWhenEmpty },
-                })
-              }
-              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
-                settings.keepPlayingWhenEmpty
-                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
-                  : "bg-zinc-800 text-zinc-400"
-              }`}
-            >
-              {settings.keepPlayingWhenEmpty ? "Yes" : "No"}
-            </button>
-          </div>
-
-          <div className="grid gap-4 border-t border-zinc-800/80 pt-3 sm:grid-cols-3">
-            <div className="flex flex-col gap-2 text-xs text-zinc-400">
-              <div className="flex items-center justify-between gap-2">
-                <span>
-                  Max queued songs{" "}
-                  {settings.maxSongsPerUser > 0 ? `(${settings.maxSongsPerUser})` : "(Off)"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleUpdateSettings({
-                      settings: { maxSongsPerUser: settings.maxSongsPerUser > 0 ? 0 : 5 },
-                    })
-                  }
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                    settings.maxSongsPerUser > 0
-                      ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-500/40"
-                      : "bg-zinc-800 text-zinc-400"
-                  }`}
-                >
-                  {settings.maxSongsPerUser > 0 ? "Enabled" : "Disabled"}
-                </button>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm sm:p-4"
+          onClick={() => setShowSettings(false)}
+        >
+          <div
+            className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex shrink-0 items-center justify-between border-b border-zinc-800 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Settings className="h-4 w-4 text-violet-400" />
+                <h2 className="text-sm font-bold text-white">Room Rules &amp; Settings</h2>
               </div>
-              {settings.maxSongsPerUser > 0 && (
-                <input
-                  type="range"
-                  min={1}
-                  max={15}
-                  value={settings.maxSongsPerUser}
-                  onChange={(e) =>
-                    handleUpdateSettings({ settings: { maxSongsPerUser: Number(e.target.value) } })
-                  }
-                  className="accent-violet-500"
-                />
-              )}
+              <button
+                type="button"
+                onClick={() => setShowSettings(false)}
+                className="rounded-lg p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
+                aria-label="Close room rules"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            <div className="flex flex-col gap-2 text-xs text-zinc-400">
-              <div className="flex items-center justify-between gap-2">
-                <span>
-                  Max song duration{" "}
-                  {settings.maxSongDurationSec > 0
-                    ? `(${Math.round(settings.maxSongDurationSec / 60)}m)`
-                    : "(Off)"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleUpdateSettings({
-                      settings: { maxSongDurationSec: settings.maxSongDurationSec > 0 ? 0 : 600 },
-                    })
-                  }
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                    settings.maxSongDurationSec > 0
-                      ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-500/40"
-                      : "bg-zinc-800 text-zinc-400"
-                  }`}
-                >
-                  {settings.maxSongDurationSec > 0 ? "Enabled" : "Disabled"}
-                </button>
+            {/* Compact Scrollable Body */}
+            <div className="space-y-3 overflow-y-auto p-4">
+              {/* Modes: Playback & Voting side-by-side */}
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
+                      Playback
+                    </p>
+                    <p className="text-[10px] text-zinc-500">One speaker or all phones</p>
+                  </div>
+                  <div className="flex rounded-lg bg-zinc-900 p-0.5 ring-1 ring-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateSettings({ playbackMode: "HOST_ONLY" })}
+                      className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                        playbackMode === "HOST_ONLY"
+                          ? "bg-violet-600 text-white"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      <Radio className="h-3 w-3" /> Host
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateSettings({ playbackMode: "SYNCED" })}
+                      className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                        playbackMode === "SYNCED"
+                          ? "bg-violet-600 text-white"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      <Headphones className="h-3 w-3" /> Synced
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div>
+                    <p className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
+                      <Coins className="h-3 w-3 text-amber-400" /> Voting
+                    </p>
+                    <p className="text-[10px] text-zinc-500">Classic ±1 or Vibe Tokens</p>
+                  </div>
+                  <div className="flex rounded-lg bg-zinc-900 p-0.5 ring-1 ring-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateSettings({ votingMode: "CLASSIC" })}
+                      className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                        votingMode === "CLASSIC"
+                          ? "bg-violet-600 text-white"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      Classic
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateSettings({ votingMode: "TOKENS" })}
+                      className={`flex items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                        votingMode === "TOKENS"
+                          ? "bg-amber-500 text-zinc-950"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      <Zap className="h-3 w-3" /> Tokens
+                    </button>
+                  </div>
+                </div>
               </div>
-              {settings.maxSongDurationSec > 0 && (
-                <input
-                  type="range"
-                  min={180}
-                  max={1200}
-                  step={60}
-                  value={settings.maxSongDurationSec}
-                  onChange={(e) =>
-                    handleUpdateSettings({
-                      settings: { maxSongDurationSec: Number(e.target.value) },
-                    })
-                  }
-                  className="accent-violet-500"
-                />
-              )}
+
+              {/* Compact 2-Column Feature Toggles */}
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <Scissors className="h-3.5 w-3.5 shrink-0 text-emerald-400" /> SponsorBlock
+                    </p>
+                    <p className="truncate text-[10px] text-zinc-500">Skip non-music intros/outros</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { sponsorBlockEnabled: !settings.sponsorBlockEnabled },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      settings.sponsorBlockEnabled
+                        ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.sponsorBlockEnabled ? "On" : "Off"}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <Bot className="h-3.5 w-3.5 shrink-0 text-violet-400" /> Auto-DJ Filler
+                    </p>
+                    <p className="truncate text-[10px] text-zinc-500">Auto-queue 2 tracks when empty</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { autoDjEnabled: !settings.autoDjEnabled },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      settings.autoDjEnabled
+                        ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-500/40"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.autoDjEnabled ? "On" : "Off"}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <EyeOff className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" /> Mystery Mode
+                    </p>
+                    <p className="truncate text-[10px] text-zinc-500">Hide DJ until song ends (+10 karma)</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { mysteryMode: !settings.mysteryMode },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      settings.mysteryMode
+                        ? "bg-fuchsia-500/20 text-fuchsia-300 ring-1 ring-fuchsia-500/40"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.mysteryMode ? "On" : "Off"}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <Volume2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" /> Smooth Fade
+                    </p>
+                    <p className="truncate text-[10px] text-zinc-500">3s fade-out / fade-in transitions</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { smoothFadeEnabled: !settings.smoothFadeEnabled },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      settings.smoothFadeEnabled
+                        ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.smoothFadeEnabled ? "On" : "Off"}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <Repeat className="h-3.5 w-3.5 shrink-0 text-emerald-400" /> Loop Playlist
+                    </p>
+                    <p className="truncate text-[10px] text-zinc-500">Repeat played songs when queue ends</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { loopPlaylist: !settings.loopPlaylist },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      settings.loopPlaylist
+                        ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.loopPlaylist ? "On" : "Off"}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <EyeOff className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> Unlisted Room
+                    </p>
+                    <p className="truncate text-[10px] text-zinc-500">Hide from Home Active Rooms list</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { unlisted: !settings.unlisted },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      settings.unlisted
+                        ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-500/40"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.unlisted ? "On" : "Off"}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <Pin className="h-3.5 w-3.5 shrink-0 text-sky-400" /> Keep Active
+                    </p>
+                    <p className="truncate text-[10px] text-zinc-500">Stay listed on Home with 0 users</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { keepActive: !settings.keepActive },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      settings.keepActive
+                        ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.keepActive ? "On" : "Off"}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <Radio className="h-3.5 w-3.5 shrink-0 text-emerald-400" /> Play When Empty
+                    </p>
+                    <p className="truncate text-[10px] text-zinc-500">Keep advancing like live radio</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { keepPlayingWhenEmpty: !settings.keepPlayingWhenEmpty },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      settings.keepPlayingWhenEmpty
+                        ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.keepPlayingWhenEmpty ? "On" : "Off"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Compact Sliders Row */}
+              <div className="grid gap-2.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3 sm:grid-cols-3">
+                <div className="flex flex-col gap-1.5 text-xs text-zinc-400">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px]">
+                      Max songs{" "}
+                      <strong className="text-zinc-200">
+                        {settings.maxSongsPerUser > 0 ? settings.maxSongsPerUser : "Off"}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateSettings({
+                          settings: { maxSongsPerUser: settings.maxSongsPerUser > 0 ? 0 : 5 },
+                        })
+                      }
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                        settings.maxSongsPerUser > 0
+                          ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-500/40"
+                          : "bg-zinc-800 text-zinc-400"
+                      }`}
+                    >
+                      {settings.maxSongsPerUser > 0 ? "On" : "Off"}
+                    </button>
+                  </div>
+                  {settings.maxSongsPerUser > 0 && (
+                    <input
+                      type="range"
+                      min={1}
+                      max={15}
+                      value={settings.maxSongsPerUser}
+                      onChange={(e) =>
+                        handleUpdateSettings({
+                          settings: { maxSongsPerUser: Number(e.target.value) },
+                        })
+                      }
+                      className="accent-violet-500"
+                    />
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1.5 text-xs text-zinc-400">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px]">
+                      Max length{" "}
+                      <strong className="text-zinc-200">
+                        {settings.maxSongDurationSec > 0
+                          ? `${Math.round(settings.maxSongDurationSec / 60)}m`
+                          : "Off"}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateSettings({
+                          settings: { maxSongDurationSec: settings.maxSongDurationSec > 0 ? 0 : 600 },
+                        })
+                      }
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                        settings.maxSongDurationSec > 0
+                          ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-500/40"
+                          : "bg-zinc-800 text-zinc-400"
+                      }`}
+                    >
+                      {settings.maxSongDurationSec > 0 ? "On" : "Off"}
+                    </button>
+                  </div>
+                  {settings.maxSongDurationSec > 0 && (
+                    <input
+                      type="range"
+                      min={180}
+                      max={1200}
+                      step={60}
+                      value={settings.maxSongDurationSec}
+                      onChange={(e) =>
+                        handleUpdateSettings({
+                          settings: { maxSongDurationSec: Number(e.target.value) },
+                        })
+                      }
+                      className="accent-violet-500"
+                    />
+                  )}
+                </div>
+
+                <label className="flex flex-col gap-1.5 text-xs text-zinc-400">
+                  <span className="text-[11px]">
+                    Skip threshold{" "}
+                    <strong className="text-zinc-200">
+                      {Math.round(settings.skipThresholdRatio * 100)}%
+                    </strong>
+                  </span>
+                  <input
+                    type="range"
+                    min={20}
+                    max={80}
+                    step={10}
+                    value={Math.round(settings.skipThresholdRatio * 100)}
+                    onChange={(e) =>
+                      handleUpdateSettings({
+                        settings: { skipThresholdRatio: Number(e.target.value) / 100 },
+                      })
+                    }
+                    className="accent-violet-500"
+                  />
+                </label>
+              </div>
             </div>
 
-            <label className="flex flex-col gap-1.5 text-xs text-zinc-400">
-              <span>Skip vote threshold ({Math.round(settings.skipThresholdRatio * 100)}%)</span>
-              <input
-                type="range"
-                min={20}
-                max={80}
-                step={10}
-                value={Math.round(settings.skipThresholdRatio * 100)}
-                onChange={(e) =>
-                  handleUpdateSettings({
-                    settings: { skipThresholdRatio: Number(e.target.value) / 100 },
-                  })
-                }
-                className="accent-violet-500"
-              />
-            </label>
+            {/* Modal Footer */}
+            <div className="flex shrink-0 justify-end border-t border-zinc-800 px-4 py-2.5">
+              <button
+                type="button"
+                onClick={() => setShowSettings(false)}
+                className="rounded-xl bg-violet-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-500"
+              >
+                Done
+              </button>
+            </div>
           </div>
-        </section>
+        </div>
       )}
 
       {!hostConnected && !isAdmin && (
