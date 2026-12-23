@@ -354,13 +354,13 @@ export default function TvDisplayPage() {
           </div>
         </div>
 
-        {/* Center: Prominent HamroDhun Branding + 1-line Description */}
+        {/* Center: Prominent SongSangai Branding + 1-line Description */}
         <div className="hidden flex-col items-center justify-center px-2 text-center md:flex">
           <div className="text-2xl font-extrabold tracking-tight text-white lg:text-4xl">
-            Hamro<span className="text-violet-400">Dhun</span>
+            Song<span className="text-violet-400">Sangai</span>
           </div>
           <p className="mt-0.5 text-[11px] text-zinc-400 lg:text-xs">
-            हाम्रो धुन · Collaborative YouTube Jukebox — Scan &amp; Vote Live
+            सङ्गै · Listen Together — Scan &amp; Vote Live
           </p>
         </div>
 
@@ -394,9 +394,9 @@ export default function TvDisplayPage() {
       {/* Mobile Centered Brand Strip (visible on < md where header is 2-column) */}
       <div className="relative z-10 -mt-1 text-center md:hidden [@media(max-height:430px)]:hidden">
         <span className="text-base font-extrabold tracking-tight text-white">
-          Hamro<span className="text-violet-400">Dhun</span>
+          Song<span className="text-violet-400">Sangai</span>
         </span>
-        <span className="ml-1.5 text-[11px] text-zinc-400">· Collaborative Jukebox</span>
+        <span className="ml-1.5 text-[11px] text-zinc-400">· Listen Together</span>
       </div>
 
       {/* Floating Mystery Reveal Toast */}
@@ -470,7 +470,7 @@ export default function TvDisplayPage() {
                       <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-5 py-3.5">
                         <div className="min-w-0">
                           <p className="text-[11px] font-bold uppercase tracking-widest text-violet-400">
-                            HamroDhun · {roomCode}
+                            SongSangai · {roomCode}
                           </p>
                           <p className="truncate text-base font-bold text-white sm:text-lg">
                             {nowPlaying.title}

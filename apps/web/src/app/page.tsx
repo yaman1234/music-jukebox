@@ -313,7 +313,7 @@ export default function HomePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          roomName: roomName.trim() || (roomType === "personal" ? "My Playlist" : "HamroDhun Mix"),
+          roomName: roomName.trim() || (roomType === "personal" ? "My Playlist" : "SongSangai Mix"),
           hostNickname: hostNickname.trim() || "Host",
           passcode: passcode.trim() || undefined,
           moodPresetId: moodPresetId || undefined,
@@ -458,9 +458,8 @@ export default function HomePage() {
                 <Music2 className="h-5 w-5" />
               </div>
               <div className="leading-tight">
-                <span className="text-base font-bold tracking-tight text-white">HamroDhun</span>
-                <span className="ml-1.5 hidden text-xs text-violet-300/80 sm:inline">
-                  हाम्रो धुन
+                <span className="text-base font-bold tracking-tight text-white">
+                  Song<span className="text-violet-400">Sangai</span>
                 </span>
               </div>
             </div>
@@ -486,15 +485,15 @@ export default function HomePage() {
           {/* Hero Copy */}
           <div className="max-w-2xl text-center">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-violet-300 backdrop-blur-sm">
-              <Sparkles className="h-3 w-3" /> हाम्रो धुन · Collaborative YouTube Jukebox
+              <Sparkles className="h-3 w-3" /> Listen Together on One Shared Queue
             </span>
             <h1 className="mt-4 text-4xl font-extrabold tracking-tight text-white sm:text-6xl">
-              Hamro<span className="text-violet-400">Dhun</span>
+              Song<span className="text-violet-400">Sangai</span>
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-zinc-300 sm:mt-4 sm:text-base">
-              Everyone&apos;s music, one shared queue. Create a room in seconds, queue YouTube
-              tracks from any phone, vote live on what plays next, and sing along with synced
-              lyrics—zero sign-in required.
+              Play songs <em>sangai</em> (together) with friends—no passing the aux cord, no sign-in
+              required. Create a live music room or personal playlist, queue YouTube tracks from any
+              phone, vote live on what plays next, and sing along with synced karaoke lyrics.
             </p>
           </div>
 
@@ -790,7 +789,7 @@ export default function HomePage() {
               <p className="mt-1 text-xs leading-relaxed text-zinc-300">
                 Standard Safari &amp; Chrome pause YouTube when locked. To play music in the
                 background with your screen off on <strong>iOS or Android</strong> (and save
-                battery), open <strong>HamroDhun</strong> in{" "}
+                battery), open <strong>SongSangai</strong> in{" "}
                 <strong className="text-amber-300">Brave Browser</strong> and enable{" "}
                 <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">
                   Settings → Background Play
@@ -1104,7 +1103,7 @@ export default function HomePage() {
               Quick Guide
             </p>
             <h2 className="mt-1 text-xl font-bold text-white sm:text-2xl">
-              How HamroDhun Works
+              How SongSangai Works
             </h2>
           </div>
 
@@ -1137,8 +1136,8 @@ export default function HomePage() {
         {/* Footer */}
         <footer className="border-t border-zinc-800/80 pt-6 text-center text-xs text-zinc-500">
           <p>
-            <strong className="text-zinc-300">HamroDhun</strong> (हाम्रो धुन) · Collaborative
-            YouTube Jukebox · No sign-in needed.
+            <strong className="text-zinc-300">SongSangai</strong> (सङ्गै — Listen Together) ·
+            Collaborative YouTube Jukebox · No sign-in needed.
           </p>
         </footer>
       </div>

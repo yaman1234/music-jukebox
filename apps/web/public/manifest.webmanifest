@@ -1,7 +1,7 @@
 {
-  "name": "HamroDhun — Collaborative YouTube Jukebox",
-  "short_name": "HamroDhun",
-  "description": "Host a shared YouTube music room, let everyone add songs, and vote on what plays next in real time.",
+  "name": "SongSangai — Listen Together",
+  "short_name": "SongSangai",
+  "description": "Listen together with friends — queue YouTube songs from any phone, vote live, sing synced lyrics, and save personal playlists.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09090b",

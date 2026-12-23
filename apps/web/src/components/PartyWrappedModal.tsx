@@ -38,7 +38,7 @@ export function PartyWrappedModal({
       (t, i) =>
         `${i + 1}. ${t.title} — https://www.youtube.com/watch?v=${t.youtubeVideoId} (added by ${t.addedBy})`
     );
-    const text = `VibeQueue Party Wrapped — ${wrapped.roomName} (${wrapped.roomCode})\n\n${lines.join("\n")}`;
+    const text = `SongSangai Party Wrapped — ${wrapped.roomName} (${wrapped.roomCode})\n\n${lines.join("\n")}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedTracklist(true);
@@ -64,7 +64,7 @@ export function PartyWrappedModal({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `vibequeue-${wrapped.roomCode.toLowerCase()}-wrapped.json`;
+    a.download = `songsangai-${wrapped.roomCode.toLowerCase()}-wrapped.json`;
     a.click();
     URL.revokeObjectURL(url);
   }

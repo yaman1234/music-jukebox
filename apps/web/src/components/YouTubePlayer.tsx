@@ -522,8 +522,8 @@ export function YouTubePlayer({
     if (typeof MediaMetadata !== "undefined" && trackTitle) {
       ms.metadata = new MediaMetadata({
         title: trackTitle,
-        artist: trackArtist ?? "VibeQueue",
-        album: "VibeQueue",
+        artist: trackArtist ?? "SongSangai",
+        album: "SongSangai",
         artwork: trackThumbnail
           ? [
               { src: trackThumbnail, sizes: "480x360", type: "image/jpeg" },

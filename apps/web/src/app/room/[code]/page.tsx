@@ -170,6 +170,7 @@ export default function RoomPage() {
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
   const playbackClockRef = useRef<PlaybackClock>(createPlaybackClock(0));
+  const lastNowPlayingIdRef = useRef<string | null>(null);
   const queueScrollRafRef = useRef<number | null>(null);
   const [mySkipChoice, setMySkipChoice] = useState<"skip" | "keep" | null>(null);
   const [reactions, setReactions] = useState<FloatingReactionItem[]>([]);
@@ -222,6 +223,7 @@ export default function RoomPage() {
               (p) => p.role === "ADMIN" && p.isConnected
             );
             setHostConnected(anyHostOnline);
+            lastNowPlayingIdRef.current = res.data.snapshot.playback.nowPlaying?.id ?? null;
             setSnapshot(res.data.snapshot);
             setNeedsNickname(false);
             setNeedsPasscode(false);
@@ -238,14 +240,13 @@ export default function RoomPage() {
 
       socket.on("playback:updated", ({ playback, serverNowMs }) => {
         setServerTimeOffsetMs(serverNowMs - Date.now());
-        setSnapshot((prev) => {
-          if (!prev) return prev;
-          if (prev.playback.nowPlaying?.id !== playback.nowPlaying?.id) {
-            setMySkipChoice(null);
-            playbackClockRef.current.setTime(playback.offsetSec ?? 0);
-          }
-          return { ...prev, playback, serverNowMs };
-        });
+        const nextId = playback.nowPlaying?.id ?? null;
+        if (lastNowPlayingIdRef.current !== nextId) {
+          lastNowPlayingIdRef.current = nextId;
+          setMySkipChoice(null);
+          playbackClockRef.current.setTime(playback.offsetSec ?? 0);
+        }
+        setSnapshot((prev) => (prev ? { ...prev, playback, serverNowMs } : prev));
       });
 
       socket.on("room:participants", ({ participants }) => {
