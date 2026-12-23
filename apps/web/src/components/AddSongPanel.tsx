@@ -264,6 +264,8 @@ export function AddSongPanel({
                   <img
                     src={item.thumbnailUrl}
                     alt={item.title}
+                    loading="lazy"
+                    decoding="async"
                     className="h-12 w-20 shrink-0 rounded-lg object-cover sm:h-11"
                   />
                   <div className="min-w-0 flex-1">

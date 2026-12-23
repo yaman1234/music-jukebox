@@ -2,13 +2,15 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { LyricsResult } from "@vibequeue/shared";
+import { usePlaybackTime, type PlaybackClock } from "@/lib/playbackClock";
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
 
 interface CinemaLyricsOverlayProps {
   title: string;
   channelName: string;
-  elapsedSec: number;
+  elapsedSec?: number;
+  timeClock?: PlaybackClock;
 }
 
 /**
@@ -18,8 +20,10 @@ interface CinemaLyricsOverlayProps {
 export function CinemaLyricsOverlay({
   title,
   channelName,
-  elapsedSec,
+  elapsedSec = 0,
+  timeClock,
 }: CinemaLyricsOverlayProps) {
+  const liveElapsedSec = usePlaybackTime(timeClock, elapsedSec);
   const [lyrics, setLyrics] = useState<LyricsResult | null>(null);
 
   useEffect(() => {
@@ -46,14 +50,14 @@ export function CinemaLyricsOverlay({
     if (!lines || lines.length === 0) return -1;
     let idx = -1;
     for (let i = 0; i < lines.length; i++) {
-      if (lines[i].timeSec <= elapsedSec + 0.35) {
+      if (lines[i].timeSec <= liveElapsedSec + 0.35) {
         idx = i;
       } else {
         break;
       }
     }
     return idx;
-  }, [lyrics, elapsedSec]);
+  }, [lyrics, liveElapsedSec]);
 
   const lines = lyrics?.syncedLines;
   if (!lines || lines.length === 0 || activeIdx < 0) return null;

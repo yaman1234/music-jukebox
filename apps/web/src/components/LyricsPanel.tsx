@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Maximize2, Mic2, Minimize2, Minus, Plus } from "lucide-react";
 import type { LyricsResult } from "@vibequeue/shared";
+import { usePlaybackTime, type PlaybackClock } from "@/lib/playbackClock";
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
 
@@ -27,7 +28,8 @@ const ROOM_FONT_SIZES = [
 interface LyricsPanelProps {
   title: string;
   channelName: string;
-  elapsedSec: number;
+  elapsedSec?: number;
+  timeClock?: PlaybackClock;
   variant?: "room" | "sidebar" | "tv";
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
@@ -36,11 +38,13 @@ interface LyricsPanelProps {
 export function LyricsPanel({
   title,
   channelName,
-  elapsedSec,
+  elapsedSec = 0,
+  timeClock,
   variant = "room",
   isFullscreen = false,
   onToggleFullscreen,
 }: LyricsPanelProps) {
+  const liveElapsedSec = usePlaybackTime(timeClock, elapsedSec);
   const [lyrics, setLyrics] = useState<LyricsResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [sizeStep, setSizeStep] = useState<number>(variant === "tv" ? 2 : 1);
@@ -95,14 +99,14 @@ export function LyricsPanel({
     if (!lines || lines.length === 0) return -1;
     let idx = -1;
     for (let i = 0; i < lines.length; i++) {
-      if (lines[i].timeSec <= elapsedSec + 0.35) {
+      if (lines[i].timeSec <= liveElapsedSec + 0.35) {
         idx = i;
       } else {
         break;
       }
     }
     return idx;
-  }, [lyrics, elapsedSec]);
+  }, [lyrics, liveElapsedSec]);
 
   useEffect(() => {
     const container = scrollBoxRef.current;

@@ -8,37 +8,44 @@ export function ScrollNavButtons() {
   const [canScrollUp, setCanScrollUp] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rafRef = useRef<number | null>(null);
   const hoveringRef = useRef(false);
 
   useEffect(() => {
     const updateScrollState = () => {
-      const scrollTop = window.scrollY;
-      const docHeight = document.documentElement.scrollHeight;
-      const winHeight = window.innerHeight;
-      const scrollable = docHeight > winHeight + 160;
+      if (rafRef.current !== null) return;
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        const scrollTop = window.scrollY;
+        const docHeight = document.documentElement.scrollHeight;
+        const winHeight = window.innerHeight;
+        const scrollable = docHeight > winHeight + 160;
 
-      if (!scrollable) {
-        setVisible(false);
-        return;
-      }
-
-      const up = scrollTop > 120;
-      const down = scrollTop + winHeight < docHeight - 120;
-      setCanScrollUp(up);
-      setCanScrollDown(down);
-      setVisible(up || down);
-
-      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = setTimeout(() => {
-        if (!hoveringRef.current) {
-          setVisible(false);
+        if (!scrollable) {
+          setVisible((prev) => (prev ? false : prev));
+          return;
         }
-      }, 2200);
+
+        const up = scrollTop > 120;
+        const down = scrollTop + winHeight < docHeight - 120;
+        const nextVisible = up || down;
+        setCanScrollUp((prev) => (prev === up ? prev : up));
+        setCanScrollDown((prev) => (prev === down ? prev : down));
+        setVisible((prev) => (prev === nextVisible ? prev : nextVisible));
+
+        if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = setTimeout(() => {
+          if (!hoveringRef.current) {
+            setVisible(false);
+          }
+        }, 2200);
+      });
     };
 
     window.addEventListener("scroll", updateScrollState, { passive: true });
     return () => {
       window.removeEventListener("scroll", updateScrollState);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     };
   }, []);

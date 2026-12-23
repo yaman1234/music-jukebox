@@ -276,40 +276,17 @@ export default function HomePage() {
     setRecentRooms(saved);
 
     if (saved.length > 0) {
-      Promise.all(
-        saved.map(async (entry) => {
-          try {
-            const res = await fetch(`${SERVER_URL}/api/rooms/${encodeURIComponent(entry.code)}`);
-            if (!res.ok) return null;
-            const data = (await res.json()) as {
-              room: {
-                status: "ACTIVE" | "ENDED";
-                settings?: { unlisted?: boolean; loopPlaylist?: boolean };
-              };
-              playedCount?: number;
-              queueLength?: number;
-            };
-            return [
-              entry.code,
-              {
-                status: data.room.status,
-                playedCount: data.playedCount ?? 0,
-                queueLength: data.queueLength ?? 0,
-                isPersonal: Boolean(data.room.settings?.unlisted),
-              },
-            ] as const;
-          } catch {
-            return null;
+      const codesParam = saved.map((e) => e.code).join(",");
+      fetch(`${SERVER_URL}/api/rooms/meta?codes=${encodeURIComponent(codesParam)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { meta?: Record<string, RoomMeta> } | null) => {
+          if (!cancelled && data?.meta) {
+            setRoomMeta(data.meta);
           }
         })
-      ).then((pairs) => {
-        if (cancelled) return;
-        const next: Record<string, RoomMeta> = {};
-        for (const pair of pairs) {
-          if (pair) next[pair[0]] = pair[1];
-        }
-        setRoomMeta(next);
-      });
+        .catch(() => {
+          // Ignore if server is unavailable
+        });
     }
 
     return () => {
@@ -585,22 +562,22 @@ export default function HomePage() {
           <div className="mt-7 grid w-full max-w-2xl grid-cols-2 gap-2.5 sm:grid-cols-4">
             <a
               href="#active-rooms"
-              className="rounded-xl border border-zinc-800/80 bg-zinc-900/65 p-3 text-center backdrop-blur-sm transition hover:border-emerald-500/40"
+              className="rounded-xl border border-zinc-800/80 bg-zinc-900/85 p-3 text-center transition hover:border-emerald-500/40 sm:bg-zinc-900/65 sm:backdrop-blur-sm"
             >
               <p className="font-mono text-xl font-bold text-emerald-400">{stats.activeRooms}</p>
               <p className="mt-0.5 text-[11px] text-zinc-400">Active Rooms</p>
             </a>
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/65 p-3 text-center backdrop-blur-sm">
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/85 p-3 text-center sm:bg-zinc-900/65 sm:backdrop-blur-sm">
               <p className="font-mono text-xl font-bold text-violet-400">{stats.songsPlayed}</p>
               <p className="mt-0.5 text-[11px] text-zinc-400">Songs Played</p>
             </div>
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/65 p-3 text-center backdrop-blur-sm">
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/85 p-3 text-center sm:bg-zinc-900/65 sm:backdrop-blur-sm">
               <p className="font-mono text-xl font-bold text-amber-400">
                 {stats.availablePlaylists}
               </p>
               <p className="mt-0.5 text-[11px] text-zinc-400">Starter Packs</p>
             </div>
-            <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/65 p-3 text-center backdrop-blur-sm">
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/85 p-3 text-center sm:bg-zinc-900/65 sm:backdrop-blur-sm">
               <p className="font-mono text-xl font-bold text-fuchsia-400">
                 {stats.onlineListeners}
               </p>
@@ -984,6 +961,8 @@ export default function HomePage() {
                     <img
                       src={song.thumbnailUrl}
                       alt={song.title}
+                      loading="lazy"
+                      decoding="async"
                       className="h-11 w-16 shrink-0 rounded-lg object-cover sm:h-12 sm:w-20"
                     />
                     <div className="min-w-0 flex-1">
@@ -1033,6 +1012,8 @@ export default function HomePage() {
                     <img
                       src={song.thumbnailUrl}
                       alt={song.title}
+                      loading="lazy"
+                      decoding="async"
                       className="h-11 w-16 shrink-0 rounded-lg object-cover sm:h-12 sm:w-20"
                     />
                     <div className="min-w-0 flex-1">

@@ -135,6 +135,50 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
     }
   });
 
+  // Batch metadata lookup for Home screen Recent Parties (eliminates N+1 requests)
+  app.get<{ Querystring: { codes?: string } }>("/api/rooms/meta", async (req) => {
+    const raw = req.query.codes ?? "";
+    const codes = [...new Set(raw.split(",").map((c) => c.trim().toUpperCase()).filter(Boolean))].slice(
+      0,
+      20
+    );
+    const meta: Record<
+      string,
+      { status: "ACTIVE" | "ENDED"; playedCount: number; queueLength: number; isPersonal: boolean }
+    > = {};
+
+    await Promise.all(
+      codes.map(async (code) => {
+        const state = store.getRoom(code);
+        if (state) {
+          const playedInHistory = state.history.filter(
+            (t) => t.status === "PLAYED" || t.status === "SKIPPED"
+          ).length;
+          meta[code] = {
+            status: state.room.status,
+            playedCount: playedInHistory + (state.playback.nowPlaying ? 1 : 0),
+            queueLength: state.queue.length,
+            isPersonal: Boolean(state.room.settings.unlisted),
+          };
+          return;
+        }
+        const fromDb = await db.loadRoomByCode(code);
+        if (fromDb) {
+          meta[code] = {
+            status: fromDb.room.status,
+            playedCount: fromDb.items.filter(
+              (i) => i.status === "PLAYED" || i.status === "SKIPPED" || i.status === "PLAYING"
+            ).length,
+            queueLength: fromDb.items.filter((i) => i.status === "QUEUED").length,
+            isPersonal: Boolean(fromDb.room.settings.unlisted),
+          };
+        }
+      })
+    );
+
+    return { meta };
+  });
+
   app.get<{ Params: { code: string } }>("/api/rooms/:code", async (req, reply) => {
     const state = store.getRoom(req.params.code);
     if (state) {

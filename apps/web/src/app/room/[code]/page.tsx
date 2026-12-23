@@ -77,8 +77,55 @@ import { PartyWrappedModal } from "@/components/PartyWrappedModal";
 import { LyricsPanel } from "@/components/LyricsPanel";
 import { CinemaLyricsOverlay } from "@/components/CinemaLyricsOverlay";
 import { saveRecentRoom } from "@/lib/recentRooms";
+import { createPlaybackClock, usePlaybackTime, type PlaybackClock } from "@/lib/playbackClock";
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
+
+function TrackProgressBar({
+  clock,
+  durationSec,
+  isModerator,
+  hasLocalPlayer,
+  onSeek,
+}: {
+  clock: PlaybackClock;
+  durationSec: number;
+  isModerator: boolean;
+  hasLocalPlayer: boolean;
+  onSeek: (targetSec: number) => void;
+}) {
+  const elapsedSec = usePlaybackTime(clock);
+  if (durationSec <= 0) return null;
+  const progressPct = Math.min(100, (elapsedSec / durationSec) * 100);
+
+  return (
+    <div className={`${hasLocalPlayer ? "hidden sm:block" : "block"} mt-2 sm:mt-2.5`}>
+      <div
+        onClick={(e) => {
+          if (!isModerator || durationSec <= 0) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+          const targetSec = Math.floor(ratio * durationSec);
+          clock.setTime(targetSec);
+          onSeek(targetSec);
+        }}
+        className={`h-1.5 w-full overflow-hidden rounded-full bg-zinc-800 ${
+          isModerator ? "cursor-pointer hover:bg-zinc-700" : ""
+        }`}
+        title={isModerator ? "Click to seek" : undefined}
+      >
+        <div
+          className="h-full rounded-full bg-violet-500 transition-[width] duration-200"
+          style={{ width: `${progressPct}%` }}
+        />
+      </div>
+      <div className="mt-1 flex justify-between font-mono text-[10px] text-zinc-500">
+        <span>{formatDuration(elapsedSec)}</span>
+        <span>{formatDuration(durationSec)}</span>
+      </div>
+    </div>
+  );
+}
 
 export default function RoomPage() {
   const params = useParams<{ code: string }>();
@@ -122,7 +169,8 @@ export default function RoomPage() {
   });
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
-  const [elapsedSec, setElapsedSec] = useState(0);
+  const playbackClockRef = useRef<PlaybackClock>(createPlaybackClock(0));
+  const queueScrollRafRef = useRef<number | null>(null);
   const [mySkipChoice, setMySkipChoice] = useState<"skip" | "keep" | null>(null);
   const [reactions, setReactions] = useState<FloatingReactionItem[]>([]);
   const [wrapped, setWrapped] = useState<WrappedSummary | null>(null);
@@ -194,7 +242,7 @@ export default function RoomPage() {
           if (!prev) return prev;
           if (prev.playback.nowPlaying?.id !== playback.nowPlaying?.id) {
             setMySkipChoice(null);
-            setElapsedSec(playback.offsetSec ?? 0);
+            playbackClockRef.current.setTime(playback.offsetSec ?? 0);
           }
           return { ...prev, playback, serverNowMs };
         });
@@ -312,7 +360,7 @@ export default function RoomPage() {
   useEffect(() => {
     const playback = snapshot?.playback;
     if (!playback?.nowPlaying) {
-      setElapsedSec(0);
+      playbackClockRef.current.setTime(0);
       return;
     }
 
@@ -327,12 +375,12 @@ export default function RoomPage() {
     };
 
     if (!hasLocalPlayer) {
-      setElapsedSec(computeElapsed());
+      playbackClockRef.current.setTime(computeElapsed());
     }
     if (!playback.isPlaying || hasLocalPlayer) return;
 
     const interval = setInterval(() => {
-      setElapsedSec(computeElapsed());
+      playbackClockRef.current.setTime(computeElapsed());
     }, 250);
 
     return () => clearInterval(interval);
@@ -421,21 +469,34 @@ export default function RoomPage() {
   }
 
   function handleQueueScroll() {
-    const el = queueListRef.current;
-    if (!el) return;
-    const isScrollable = el.scrollHeight > el.clientHeight + 24;
-    if (!isScrollable) {
-      setQueueScrollNav({ visible: false, canUp: false, canDown: false });
-      return;
-    }
-    const canUp = el.scrollTop > 24;
-    const canDown = el.scrollTop + el.clientHeight < el.scrollHeight - 24;
-    setQueueScrollNav({ visible: canUp || canDown, canUp, canDown });
+    if (queueScrollRafRef.current !== null) return;
+    queueScrollRafRef.current = requestAnimationFrame(() => {
+      queueScrollRafRef.current = null;
+      const el = queueListRef.current;
+      if (!el) return;
+      const isScrollable = el.scrollHeight > el.clientHeight + 24;
+      if (!isScrollable) {
+        setQueueScrollNav((prev) =>
+          prev.visible || prev.canUp || prev.canDown
+            ? { visible: false, canUp: false, canDown: false }
+            : prev
+        );
+        return;
+      }
+      const canUp = el.scrollTop > 24;
+      const canDown = el.scrollTop + el.clientHeight < el.scrollHeight - 24;
+      const visible = canUp || canDown;
+      setQueueScrollNav((prev) =>
+        prev.visible === visible && prev.canUp === canUp && prev.canDown === canDown
+          ? prev
+          : { visible, canUp, canDown }
+      );
 
-    if (queueScrollTimerRef.current) clearTimeout(queueScrollTimerRef.current);
-    queueScrollTimerRef.current = setTimeout(() => {
-      setQueueScrollNav((prev) => ({ ...prev, visible: false }));
-    }, 1600);
+      if (queueScrollTimerRef.current) clearTimeout(queueScrollTimerRef.current);
+      queueScrollTimerRef.current = setTimeout(() => {
+        setQueueScrollNav((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      }, 1600);
+    });
   }
 
   function scrollQueueTo(position: "top" | "bottom") {
@@ -486,15 +547,6 @@ export default function RoomPage() {
     socketRef.current?.emit("queue:reorder", { roomCode, orderedItemIds }, (res) => {
       if (!res.ok && res.error) setStatusError(res.error);
     });
-  }
-
-  function handleSeekClick(e: React.MouseEvent<HTMLDivElement>) {
-    if (!isModerator || durationSec <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    const targetSec = Math.floor(ratio * durationSec);
-    setElapsedSec(targetSec);
-    handlePlaybackControl("seek", targetSec);
   }
 
   function handleAddSong(payload: {
@@ -778,7 +830,6 @@ export default function RoomPage() {
   const isPlaying = snapshot.playback.isPlaying;
   const { settings, playbackMode, votingMode } = snapshot.room;
   const durationSec = nowPlaying?.durationSec ?? 0;
-  const progressPct = durationSec > 0 ? Math.min(100, (elapsedSec / durationSec) * 100) : 0;
 
   const leaderboard = [...snapshot.participants]
     .filter((p) => p.karmaScore > 0)
@@ -1566,7 +1617,7 @@ export default function RoomPage() {
                     <>
                       <button
                         onClick={() => {
-                          setElapsedSec(0);
+                          playbackClockRef.current.setTime(0);
                           handlePlaybackControl("seek", 0);
                         }}
                         className="flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-medium transition hover:bg-zinc-700"
@@ -1720,7 +1771,7 @@ export default function RoomPage() {
                               : undefined
                           }
                           onSponsorSkip={handleSponsorSkip}
-                          onTimeUpdate={(t) => setElapsedSec(t)}
+                          onTimeUpdate={(t) => playbackClockRef.current.setTime(t)}
                         />
                       ) : (
                         <img
@@ -1739,7 +1790,7 @@ export default function RoomPage() {
                       <CinemaLyricsOverlay
                         title={nowPlaying.title}
                         channelName={nowPlaying.channelName}
-                        elapsedSec={elapsedSec}
+                        timeClock={playbackClockRef.current}
                       />
                     )}
 
@@ -1770,26 +1821,13 @@ export default function RoomPage() {
                       </p>
                     )}
 
-                    {durationSec > 0 && (
-                      <div className={`${hasLocalPlayer ? "hidden sm:block" : "block"} mt-2 sm:mt-2.5`}>
-                        <div
-                          onClick={handleSeekClick}
-                          className={`h-1.5 w-full overflow-hidden rounded-full bg-zinc-800 ${
-                            isModerator ? "cursor-pointer hover:bg-zinc-700" : ""
-                          }`}
-                          title={isModerator ? "Click to seek" : undefined}
-                        >
-                          <div
-                            className="h-full rounded-full bg-violet-500 transition-all duration-300"
-                            style={{ width: `${progressPct}%` }}
-                          />
-                        </div>
-                        <div className="mt-1 flex justify-between font-mono text-[10px] text-zinc-500">
-                          <span>{formatDuration(elapsedSec)}</span>
-                          <span>{formatDuration(durationSec)}</span>
-                        </div>
-                      </div>
-                    )}
+                    <TrackProgressBar
+                      clock={playbackClockRef.current}
+                      durationSec={durationSec}
+                      isModerator={isModerator}
+                      hasLocalPlayer={hasLocalPlayer}
+                      onSeek={(targetSec) => handlePlaybackControl("seek", targetSec)}
+                    />
 
                     {/* Mobile Toggle for Reactions & Skip Vote (keeps focus on Now Playing, Lyrics & Queue) */}
                     <button
@@ -1969,7 +2007,7 @@ export default function RoomPage() {
             <LyricsPanel
               title={nowPlaying.title}
               channelName={nowPlaying.channelName}
-              elapsedSec={elapsedSec}
+              timeClock={playbackClockRef.current}
               variant="sidebar"
             />
           ) : rightTab === "users" ? (
@@ -2194,6 +2232,8 @@ export default function RoomPage() {
                           <img
                             src={item.thumbnailUrl}
                             alt={item.title}
+                            loading="lazy"
+                            decoding="async"
                             className="h-12 w-20 shrink-0 rounded-lg object-cover opacity-80 sm:h-11 sm:w-16"
                           />
                           <div className="min-w-0 flex-1">
@@ -2330,6 +2370,8 @@ export default function RoomPage() {
                           <img
                             src={item.thumbnailUrl}
                             alt={item.title}
+                            loading="lazy"
+                            decoding="async"
                             className="h-12 w-20 shrink-0 rounded-lg object-cover sm:h-11 sm:w-16"
                           />
                           <div className="min-w-0 flex-1">
