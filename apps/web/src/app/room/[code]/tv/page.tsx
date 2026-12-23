@@ -30,6 +30,7 @@ import {
 } from "@/components/FloatingReactions";
 import { PartyWrappedModal } from "@/components/PartyWrappedModal";
 import { LyricsPanel } from "@/components/LyricsPanel";
+import { CinemaLyricsOverlay } from "@/components/CinemaLyricsOverlay";
 import { YouTubePlayer } from "@/components/YouTubePlayer";
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
@@ -48,6 +49,8 @@ export default function TvDisplayPage() {
   const [showLyrics, setShowLyrics] = useState(true);
   const [tvSoundEnabled, setTvSoundEnabled] = useState(false);
   const [focusedPane, setFocusedPane] = useState<"none" | "video" | "lyrics">("none");
+  const [cinemaMode, setCinemaMode] = useState(false);
+  const [cinemaSubtitles, setCinemaSubtitles] = useState(true);
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -154,15 +157,18 @@ export default function TvDisplayPage() {
     };
   }, [connectTv]);
 
-  // Press Escape to exit Video or Lyrics fullscreen focus
+  // Press Escape to exit Video/Lyrics fullscreen or Cinema Mode
   useEffect(() => {
-    if (focusedPane === "none") return;
+    if (focusedPane === "none" && !cinemaMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFocusedPane("none");
+      if (e.key === "Escape") {
+        setFocusedPane("none");
+        setCinemaMode(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusedPane]);
+  }, [focusedPane, cinemaMode]);
 
   // Wall-clock elapsed timer when TV Sound is OFF (when TV Sound is ON, YouTubePlayer.onTimeUpdate is the single clock source)
   useEffect(() => {
@@ -328,6 +334,23 @@ export default function TvDisplayPage() {
               <Mic2 className="h-3.5 w-3.5" />
               <span>{showLyrics ? "Lyrics: On" : "Lyrics: Off"}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCinemaMode((c) => !c);
+                setFocusedPane("none");
+              }}
+              disabled={!nowPlaying}
+              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 transition disabled:opacity-40 sm:px-3 sm:text-xs ${
+                cinemaMode
+                  ? "bg-fuchsia-600/30 text-fuchsia-200 ring-fuchsia-400/50"
+                  : "bg-zinc-900/85 text-zinc-300 ring-zinc-800 hover:bg-zinc-800"
+              }`}
+              title="Cinema Mode (Full-screen video)"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              <span>Cinema</span>
+            </button>
           </div>
         </div>
 
@@ -394,12 +417,15 @@ export default function TvDisplayPage() {
             }`}
           >
             {/* Left 50% (or 100% in Video Fullscreen): Now Playing
-                Kept mounted (visually collapsed) during Lyrics fullscreen so TV YouTube audio never pauses */}
+                Kept mounted (visually collapsed) during Lyrics fullscreen so TV YouTube audio never pauses.
+                NOTE: Omit backdrop-blur-md during cinemaMode so CSS backdrop-filter does not trap fixed inset-0! */}
             <div
               className={
                 focusedPane === "lyrics"
                   ? "pointer-events-none absolute h-px w-px overflow-hidden opacity-0"
-                  : "relative flex h-full min-h-0 flex-col justify-center overflow-hidden rounded-2xl border border-zinc-800/80 bg-zinc-950/60 p-3 backdrop-blur-md sm:p-4 lg:p-5"
+                  : cinemaMode
+                    ? "flex h-full min-h-0 flex-col justify-center"
+                    : "relative flex h-full min-h-0 flex-col justify-center overflow-hidden rounded-2xl border border-zinc-800/80 bg-zinc-950/60 p-3 backdrop-blur-md sm:p-4 lg:p-5"
               }
             >
                 <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
@@ -429,44 +455,129 @@ export default function TvDisplayPage() {
                 </div>
 
                 <div className="flex min-h-0 flex-1 flex-col justify-center gap-2.5 sm:gap-3">
-                  {/* Media: Synced YouTube Player when TV Sound ON, else crisp album artwork */}
+                  {/* Media: Synced YouTube Player when TV Sound ON, else crisp album artwork.
+                      Switches to true edge-to-edge fixed Cinema Mode without unmounting player */}
                   <div
-                    className={`mx-auto w-full overflow-hidden rounded-xl ${
-                      focusedPane === "video" ? "max-w-4xl" : "max-w-2xl"
-                    }`}
+                    className={
+                      cinemaMode
+                        ? "fixed inset-0 z-50 flex flex-col bg-black"
+                        : `mx-auto w-full overflow-hidden rounded-xl ${
+                            focusedPane === "video" ? "max-w-4xl" : "max-w-2xl"
+                          }`
+                    }
                   >
-                    {tvSoundEnabled ? (
-                      <YouTubePlayer
-                        key="tv_synced_audio"
-                        mode="synced_guest"
-                        initialUnlocked
-                        hideMobileControls
-                        fullWidth
-                        videoId={nowPlaying.youtubeVideoId}
-                        trackTitle={nowPlaying.title}
-                        trackArtist={nowPlaying.channelName}
-                        trackThumbnail={nowPlaying.thumbnailUrl}
-                        isPlaying={snapshot.playback.isPlaying}
-                        offsetSec={snapshot.playback.offsetSec}
-                        startedAtServerMs={snapshot.playback.startedAtServerMs}
-                        serverTimeOffsetMs={serverTimeOffsetMs}
-                        skipSegments={nowPlaying.skipSegments}
-                        sponsorBlockEnabled={snapshot.room.settings.sponsorBlockEnabled}
-                        smoothFadeEnabled={snapshot.room.settings.smoothFadeEnabled}
-                        onTimeUpdate={(t) => setElapsedSec(t)}
+                    {cinemaMode && (
+                      <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-5 py-3.5">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-bold uppercase tracking-widest text-violet-400">
+                            HamroDhun · {roomCode}
+                          </p>
+                          <p className="truncate text-base font-bold text-white sm:text-lg">
+                            {nowPlaying.title}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCinemaSubtitles((s) => !s)}
+                            className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 backdrop-blur-md transition ${
+                              cinemaSubtitles
+                                ? "bg-violet-600/35 text-violet-200 ring-violet-400/50"
+                                : "bg-zinc-900/80 text-zinc-200 ring-white/15 hover:bg-zinc-800"
+                            }`}
+                            title={cinemaSubtitles ? "Hide karaoke subtitles" : "Show karaoke subtitles"}
+                          >
+                            <Mic2 className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Lyrics</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTvSoundEnabled((s) => !s)}
+                            className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 backdrop-blur-md transition ${
+                              tvSoundEnabled
+                                ? "bg-emerald-500/25 text-emerald-200 ring-emerald-400/50"
+                                : "bg-zinc-900/80 text-zinc-200 ring-white/15 hover:bg-zinc-800"
+                            }`}
+                          >
+                            {tvSoundEnabled ? (
+                              <>
+                                <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                                <span>Sound: On</span>
+                              </>
+                            ) : (
+                              <>
+                                <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
+                                <span>Sound: Off</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCinemaMode(false)}
+                            className="flex items-center gap-1.5 rounded-full bg-violet-600/90 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:bg-violet-500"
+                            title="Exit Cinema Mode (Esc)"
+                          >
+                            <Minimize2 className="h-3.5 w-3.5" />
+                            <span>Exit Cinema</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className={cinemaMode ? "h-full w-full flex-1" : "w-full"}>
+                      {tvSoundEnabled ? (
+                        <YouTubePlayer
+                          key="tv_synced_audio"
+                          mode="synced_guest"
+                          initialUnlocked
+                          hideMobileControls
+                          cinemaMode={cinemaMode}
+                          fullWidth
+                          videoId={nowPlaying.youtubeVideoId}
+                          trackTitle={nowPlaying.title}
+                          trackArtist={nowPlaying.channelName}
+                          trackThumbnail={nowPlaying.thumbnailUrl}
+                          isPlaying={snapshot.playback.isPlaying}
+                          offsetSec={snapshot.playback.offsetSec}
+                          startedAtServerMs={snapshot.playback.startedAtServerMs}
+                          serverTimeOffsetMs={serverTimeOffsetMs}
+                          skipSegments={nowPlaying.skipSegments}
+                          sponsorBlockEnabled={snapshot.room.settings.sponsorBlockEnabled}
+                          smoothFadeEnabled={snapshot.room.settings.smoothFadeEnabled}
+                          onTimeUpdate={(t) => setElapsedSec(t)}
+                        />
+                      ) : (
+                        <img
+                          src={nowPlaying.thumbnailUrl}
+                          alt={nowPlaying.title}
+                          className={
+                            cinemaMode
+                              ? "h-full w-full object-contain"
+                              : `mx-auto aspect-video rounded-xl object-cover shadow-2xl ring-1 ring-white/10 ${
+                                  focusedPane === "video"
+                                    ? "max-h-[54dvh] w-auto"
+                                    : showLyrics
+                                      ? "max-h-[19dvh] w-auto sm:max-h-[28dvh] lg:max-h-[32dvh]"
+                                      : "max-h-[28dvh] w-auto sm:max-h-[40dvh]"
+                                }`
+                          }
+                        />
+                      )}
+                    </div>
+
+                    {cinemaMode && cinemaSubtitles && (
+                      <CinemaLyricsOverlay
+                        title={nowPlaying.title}
+                        channelName={nowPlaying.channelName}
+                        elapsedSec={elapsedSec}
                       />
-                    ) : (
-                      <img
-                        src={nowPlaying.thumbnailUrl}
-                        alt={nowPlaying.title}
-                        className={`mx-auto aspect-video rounded-xl object-cover shadow-2xl ring-1 ring-white/10 ${
-                          focusedPane === "video"
-                            ? "max-h-[54dvh] w-auto"
-                            : showLyrics
-                              ? "max-h-[19dvh] w-auto sm:max-h-[28dvh] lg:max-h-[32dvh]"
-                              : "max-h-[28dvh] w-auto sm:max-h-[40dvh]"
-                        }`}
-                      />
+                    )}
+
+                    {cinemaMode && upNextTop3[0] && (
+                      <div className="pointer-events-none absolute bottom-3 right-4 z-20 hidden max-w-sm items-center gap-2 rounded-full border border-white/15 bg-black/70 px-3.5 py-1 text-xs text-zinc-200 backdrop-blur-md sm:flex">
+                        <span className="shrink-0 font-semibold text-violet-300">Up Next:</span>
+                        <span className="truncate">{upNextTop3[0].title}</span>
+                      </div>
                     )}
                   </div>
 

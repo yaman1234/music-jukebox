@@ -102,6 +102,7 @@ interface YouTubePlayerProps {
   muted?: boolean;
   initialUnlocked?: boolean;
   hideMobileControls?: boolean;
+  cinemaMode?: boolean;
   fullWidth?: boolean;
   onEnded?: () => void;
   onSkip?: () => void;
@@ -127,6 +128,7 @@ export function YouTubePlayer({
   muted = false,
   initialUnlocked = false,
   hideMobileControls = false,
+  cinemaMode = false,
   fullWidth = false,
   onEnded,
   onSkip,
@@ -605,12 +607,20 @@ export function YouTubePlayer({
   const isCollapsedAudio = mode === "synced_guest" && guestUnlocked && audioOnly;
 
   return (
-    <div className={`flex flex-col gap-1.5 ${fullWidth ? "w-full" : "sm:w-80"}`}>
+    <div
+      className={
+        cinemaMode
+          ? "flex h-full w-full flex-col"
+          : `flex flex-col gap-1.5 ${fullWidth ? "w-full" : "sm:w-80"}`
+      }
+    >
       <div
         className={
           isCollapsedAudio
             ? "pointer-events-none h-px w-px overflow-hidden opacity-0"
-            : "relative aspect-video w-full overflow-hidden rounded-xl bg-black lg:max-h-[48vh]"
+            : cinemaMode
+              ? "relative h-full w-full overflow-hidden bg-black"
+              : "relative aspect-video w-full overflow-hidden rounded-xl bg-black lg:max-h-[48vh]"
         }
       >
         <div ref={containerRef} className="h-full w-full [&>iframe]:h-full [&>iframe]:w-full" />
@@ -629,7 +639,9 @@ export function YouTubePlayer({
         )}
       </div>
 
-      {!hideMobileControls && (wakeLockSupported || (mode === "synced_guest" && guestUnlocked)) && (
+      {!cinemaMode &&
+        !hideMobileControls &&
+        (wakeLockSupported || (mode === "synced_guest" && guestUnlocked)) && (
         <div
           className={`${
             mode === "host" ? "flex sm:hidden" : "flex"

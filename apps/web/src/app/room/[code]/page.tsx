@@ -23,9 +23,11 @@ import {
   ListPlus,
   Loader2,
   Lock,
+  Maximize2,
   MessageCircle,
   MessageSquareHeart,
   Mic2,
+  Minimize2,
   MoreHorizontal,
   Pause,
   Pin,
@@ -73,6 +75,7 @@ import {
 import { SkipTugOfWar } from "@/components/SkipTugOfWar";
 import { PartyWrappedModal } from "@/components/PartyWrappedModal";
 import { LyricsPanel } from "@/components/LyricsPanel";
+import { CinemaLyricsOverlay } from "@/components/CinemaLyricsOverlay";
 import { saveRecentRoom } from "@/lib/recentRooms";
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
@@ -102,6 +105,8 @@ export default function RoomPage() {
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showMobileExtras, setShowMobileExtras] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [cinemaMode, setCinemaMode] = useState(false);
+  const [cinemaSubtitles, setCinemaSubtitles] = useState(true);
   const [rightTab, setRightTab] = useState<"queue" | "lyrics" | "users" | "chat" | "history">("queue");
   const rightTabRef = useRef(rightTab);
   rightTabRef.current = rightTab;
@@ -352,13 +357,16 @@ export default function RoomPage() {
   }, [rightTab, snapshot?.chatMessages?.length]);
 
   useEffect(() => {
-    if (!showSettings) return;
+    if (!showSettings && !cinemaMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShowSettings(false);
+      if (e.key === "Escape") {
+        setShowSettings(false);
+        setCinemaMode(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showSettings]);
+  }, [showSettings, cinemaMode]);
 
   function handleJoinWithNickname(e: React.FormEvent) {
     e.preventDefault();
@@ -1505,6 +1513,20 @@ export default function RoomPage() {
               </div>
               {nowPlaying && (
                 <div className="flex items-center gap-1.5 sm:gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCinemaMode((c) => !c)}
+                    className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                      cinemaMode
+                        ? "bg-violet-600 text-white"
+                        : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                    }`}
+                    title="Cinema Mode (Fullscreen Video)"
+                    aria-label="Cinema Mode (Fullscreen Video)"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Cinema</span>
+                  </button>
                   {hasLocalPlayer && (
                     <button
                       type="button"
@@ -1583,42 +1605,151 @@ export default function RoomPage() {
             {nowPlaying ? (
               <>
                 <div className="flex flex-col gap-2.5 sm:gap-3">
-                  {isAdmin || playbackMode === "SYNCED" ? (
-                    <YouTubePlayer
-                      key={isAdmin ? "host" : "synced_guest"}
-                      mode={isAdmin ? "host" : "synced_guest"}
-                      fullWidth
-                      videoId={nowPlaying.youtubeVideoId}
-                      trackTitle={nowPlaying.title}
-                      trackArtist={nowPlaying.channelName}
-                      trackThumbnail={nowPlaying.thumbnailUrl}
-                      isPlaying={isPlaying}
-                      offsetSec={snapshot.playback.offsetSec}
-                      startedAtServerMs={snapshot.playback.startedAtServerMs}
-                      serverTimeOffsetMs={serverTimeOffsetMs}
-                      skipSegments={nowPlaying.skipSegments}
-                      sponsorBlockEnabled={settings.sponsorBlockEnabled}
-                      smoothFadeEnabled={settings.smoothFadeEnabled}
-                      muted={isMuted}
-                      onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
-                      onSkip={isAdmin ? () => handlePlaybackControl("skip") : undefined}
-                      onError={isAdmin ? handlePlayerError : undefined}
-                      onPlayStateChange={
-                        isAdmin
-                          ? (playing, currentTimeSec) =>
-                              handlePlaybackControl(playing ? "play" : "pause", currentTimeSec)
-                          : undefined
-                      }
-                      onSponsorSkip={handleSponsorSkip}
-                      onTimeUpdate={(t) => setElapsedSec(t)}
-                    />
-                  ) : (
-                    <img
-                      src={nowPlaying.thumbnailUrl}
-                      alt={nowPlaying.title}
-                      className="aspect-video w-full rounded-xl object-cover"
-                    />
-                  )}
+                  {/* Video / Artwork wrapper: switches to fixed edge-to-edge Cinema Mode without unmounting player */}
+                  <div
+                    className={
+                      cinemaMode
+                        ? "fixed inset-0 z-50 flex flex-col bg-black"
+                        : "w-full"
+                    }
+                  >
+                    {cinemaMode && (
+                      <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-4 py-3">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-white sm:text-base">
+                            {nowPlaying.title}
+                          </p>
+                          <p className="truncate text-xs text-zinc-300">
+                            {nowPlaying.channelName}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setCinemaSubtitles((s) => !s)}
+                            className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold backdrop-blur-md transition ${
+                              cinemaSubtitles
+                                ? "bg-violet-600/35 text-violet-200 ring-1 ring-violet-400/50"
+                                : "bg-zinc-900/80 text-zinc-300 ring-1 ring-white/15 hover:bg-zinc-800"
+                            }`}
+                            title={cinemaSubtitles ? "Hide karaoke subtitles" : "Show karaoke subtitles"}
+                          >
+                            <Mic2 className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Lyrics</span>
+                          </button>
+                          {hasLocalPlayer && (
+                            <button
+                              type="button"
+                              onClick={() => setIsMuted((m) => !m)}
+                              className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold backdrop-blur-md transition ${
+                                isMuted
+                                  ? "bg-rose-500/30 text-rose-200 ring-1 ring-rose-400/50"
+                                  : "bg-zinc-900/80 text-zinc-100 ring-1 ring-white/15 hover:bg-zinc-800"
+                              }`}
+                              title={isMuted ? "Unmute" : "Mute"}
+                            >
+                              {isMuted ? (
+                                <VolumeX className="h-3.5 w-3.5" />
+                              ) : (
+                                <Volume2 className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          )}
+                          {isModerator && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handlePlaybackControl(isPlaying ? "pause" : "play")}
+                                className="flex items-center gap-1 rounded-lg bg-zinc-900/80 px-2.5 py-1.5 text-xs font-semibold text-zinc-100 ring-1 ring-white/15 backdrop-blur-md transition hover:bg-zinc-800"
+                              >
+                                {isPlaying ? (
+                                  <Pause className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Play className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handlePlaybackControl("skip")}
+                                className="flex items-center gap-1 rounded-lg bg-zinc-900/80 px-2.5 py-1.5 text-xs font-semibold text-zinc-100 ring-1 ring-white/15 backdrop-blur-md transition hover:bg-zinc-800"
+                                title="Skip track"
+                              >
+                                <SkipForward className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setCinemaMode(false)}
+                            className="flex items-center gap-1.5 rounded-lg bg-violet-600/90 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:bg-violet-500"
+                            title="Exit Cinema Mode (Esc)"
+                          >
+                            <Minimize2 className="h-3.5 w-3.5" />
+                            <span>Exit Cinema</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className={cinemaMode ? "h-full w-full flex-1" : "w-full"}>
+                      {isAdmin || playbackMode === "SYNCED" ? (
+                        <YouTubePlayer
+                          key={isAdmin ? "host" : "synced_guest"}
+                          mode={isAdmin ? "host" : "synced_guest"}
+                          fullWidth
+                          cinemaMode={cinemaMode}
+                          videoId={nowPlaying.youtubeVideoId}
+                          trackTitle={nowPlaying.title}
+                          trackArtist={nowPlaying.channelName}
+                          trackThumbnail={nowPlaying.thumbnailUrl}
+                          isPlaying={isPlaying}
+                          offsetSec={snapshot.playback.offsetSec}
+                          startedAtServerMs={snapshot.playback.startedAtServerMs}
+                          serverTimeOffsetMs={serverTimeOffsetMs}
+                          skipSegments={nowPlaying.skipSegments}
+                          sponsorBlockEnabled={settings.sponsorBlockEnabled}
+                          smoothFadeEnabled={settings.smoothFadeEnabled}
+                          muted={isMuted}
+                          onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
+                          onSkip={isAdmin ? () => handlePlaybackControl("skip") : undefined}
+                          onError={isAdmin ? handlePlayerError : undefined}
+                          onPlayStateChange={
+                            isAdmin
+                              ? (playing, currentTimeSec) =>
+                                  handlePlaybackControl(playing ? "play" : "pause", currentTimeSec)
+                              : undefined
+                          }
+                          onSponsorSkip={handleSponsorSkip}
+                          onTimeUpdate={(t) => setElapsedSec(t)}
+                        />
+                      ) : (
+                        <img
+                          src={nowPlaying.thumbnailUrl}
+                          alt={nowPlaying.title}
+                          className={
+                            cinemaMode
+                              ? "h-full w-full object-contain"
+                              : "aspect-video w-full rounded-xl object-cover"
+                          }
+                        />
+                      )}
+                    </div>
+
+                    {cinemaMode && cinemaSubtitles && (
+                      <CinemaLyricsOverlay
+                        title={nowPlaying.title}
+                        channelName={nowPlaying.channelName}
+                        elapsedSec={elapsedSec}
+                      />
+                    )}
+
+                    {cinemaMode && snapshot.queue[0] && (
+                      <div className="pointer-events-none absolute bottom-3 right-4 z-20 hidden max-w-xs items-center gap-2 rounded-full border border-white/15 bg-black/70 px-3 py-1 text-[11px] text-zinc-200 backdrop-blur-md sm:flex">
+                        <span className="shrink-0 font-semibold text-violet-300">Up Next:</span>
+                        <span className="truncate">{snapshot.queue[0].title}</span>
+                      </div>
+                    )}
+                  </div>
                   <div className="min-w-0">
                     <h2 className="break-words text-sm font-semibold leading-snug sm:text-lg">
                       {nowPlaying.title}
