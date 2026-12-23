@@ -255,7 +255,7 @@ export function AddSongPanel({
           )}
 
           {results.length > 0 && (
-            <ul className="max-h-80 divide-y divide-zinc-800/90 overflow-y-auto">
+            <ul className="max-h-[420px] divide-y divide-zinc-800/90 overflow-y-auto">
               {results.map((item) => (
                 <li
                   key={item.videoId}

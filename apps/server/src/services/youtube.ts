@@ -192,7 +192,7 @@ export async function searchYouTube(query: string): Promise<{
       part: "snippet",
       type: "video",
       videoEmbeddable: "true",
-      maxResults: "8",
+      maxResults: "15",
       q: query.trim(),
       key: apiKey,
     });
