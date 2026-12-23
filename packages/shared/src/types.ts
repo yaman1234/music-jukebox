@@ -2,7 +2,18 @@ export type PlaybackMode = "HOST_ONLY" | "SYNCED";
 export type VotingMode = "CLASSIC" | "TOKENS";
 export type RoomStatus = "ACTIVE" | "ENDED";
 export type ParticipantRole = "ADMIN" | "CO_HOST" | "GUEST";
-export type QueueItemStatus = "QUEUED" | "PLAYING" | "PLAYED" | "SKIPPED" | "REMOVED";
+export type QueueItemStatus = "PENDING" | "QUEUED" | "PLAYING" | "PLAYED" | "SKIPPED" | "REMOVED";
+export type VenueAccentColor = "violet" | "emerald" | "amber" | "rose" | "sky";
+export type VenueThemePreset = "midnight" | "warm_cafe" | "daylight" | "neon_club";
+export type VenueBannerStyle = "marquee" | "shimmer" | "pulse" | "neon_ticker";
+
+export interface VenuePromoSlide {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  imageUrl?: string;
+}
 
 export interface RoomSettings {
   maxSongDurationSec: number;
@@ -17,6 +28,23 @@ export interface RoomSettings {
   smoothFadeEnabled: boolean;
   unlisted?: boolean;
   loopPlaylist?: boolean;
+  approvalRequired?: boolean;
+  venueName?: string;
+  venueLogoUrl?: string;
+  venueTagline?: string;
+  venueWifiName?: string;
+  venueWifiPassword?: string;
+  venuePromoText?: string;
+  venueAccentColor?: VenueAccentColor;
+  venueTheme?: VenueThemePreset;
+  venueCustomHex?: string;
+  venueMenuUrl?: string;
+  venueSocialHandle?: string;
+  venueReviewUrl?: string;
+  venuePromoSlides?: VenuePromoSlide[];
+  venueInterstitialEnabled?: boolean;
+  venueBannerText?: string;
+  venueBannerStyle?: VenueBannerStyle;
 }
 
 export interface Room {
@@ -28,6 +56,7 @@ export interface Room {
   votingMode: VotingMode;
   settings: RoomSettings;
   hasPasscode: boolean;
+  hasStaffPin?: boolean;
   status: RoomStatus;
   createdAt: string;
   endedAt?: string;
@@ -104,6 +133,7 @@ export interface RoomSnapshot {
   participants: Participant[];
   playback: PlaybackState;
   queue: QueueItem[];
+  pendingQueue?: QueueItem[];
   history: QueueItem[];
   chatMessages: ChatMessage[];
   skipState: SkipVoteState;

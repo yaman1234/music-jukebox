@@ -540,4 +540,127 @@ describe("RoomStore core logic", () => {
       expect(looped.state.queue.map((q) => q.youtubeVideoId)).toEqual(["SONG0000003"]);
     }
   });
+
+  it("enforces Venue Mode Staff PIN lock, staff authentication with rate limiting, and Staff Approval Queue", async () => {
+    const { room, host, hostToken } = store.createRoom("Himalayan Java", "Owner");
+    store.joinRoom(room.code, "Owner", hostToken);
+    const guestJoin = store.joinRoom(room.code, "Customer");
+    const staffJoin = store.joinRoom(room.code, "Barista");
+    if ("error" in guestJoin || "error" in staffJoin) throw new Error("Join failed");
+    const customer = guestJoin.participant;
+    const barista = staffJoin.participant;
+
+    // Non-host cannot set Staff PIN
+    expect("error" in store.setStaffPin(room.code, customer.id, "2026")).toBe(true);
+    // Too-short PIN rejected
+    expect("error" in store.setStaffPin(room.code, host.id, "12")).toBe(true);
+    // Host sets Staff PIN -> Venue Lock active
+    const pinRes = store.setStaffPin(room.code, host.id, "cafe2026");
+    expect("error" in pinRes).toBe(false);
+    expect(store.getRoom(room.code)?.room.hasStaffPin).toBe(true);
+
+    // Owner disconnects -> random Customer must NOT inherit Host when Staff PIN is set
+    const disc = store.setDisconnected(room.code, host.id);
+    expect(disc?.transferredTo).toBeUndefined();
+    expect(store.getRoom(room.code)?.room.hostParticipantId).toBe(host.id);
+
+    // New customer joining while Owner is offline must NOT auto-claim Host
+    const lateGuest = store.joinRoom(room.code, "LateCustomer");
+    expect("error" in lateGuest).toBe(false);
+    if (!("error" in lateGuest)) {
+      expect(lateGuest.autoClaimedHost).toBeFalsy();
+      expect(lateGuest.participant.role).toBe("GUEST");
+    }
+
+    // Wrong PIN fails and triggers rate-limit after 5 attempts
+    for (let i = 0; i < 5; i++) {
+      const bad = store.authenticateStaff(room.code, customer.id, "wrongpin", "ADMIN");
+      expect("error" in bad).toBe(true);
+    }
+    const lockedOut = store.authenticateStaff(room.code, customer.id, "cafe2026", "ADMIN");
+    expect("error" in lockedOut).toBe(true);
+    if ("error" in lockedOut) {
+      expect(lockedOut.error).toMatch(/too many/i);
+    }
+
+    // Barista authenticates with correct Staff PIN -> becomes Host (ADMIN)
+    const authRes = store.authenticateStaff(room.code, barista.id, "cafe2026", "ADMIN");
+    expect("error" in authRes).toBe(false);
+    expect(store.getRoom(room.code)?.room.hostParticipantId).toBe(barista.id);
+    expect(store.getRoom(room.code)?.participants.get(barista.id)?.role).toBe("ADMIN");
+
+    // Enable Staff Approval Queue
+    store.updateSettings(room.code, barista.id, {
+      settings: { approvalRequired: true, venueName: "Himalayan Java" },
+    });
+
+    // Barista (Host) adds a song -> bypasses approval and starts playing immediately
+    const hostSong = await store.addSong(room.code, barista.id, "HOST0000001");
+    expect("error" in hostSong).toBe(false);
+    if (!("error" in hostSong)) {
+      expect(hostSong.pendingApproval).toBeFalsy();
+      expect(hostSong.startedPlaying).toBe(true);
+    }
+
+    // Customer adds 2 songs -> both enter pendingQueue (NOT live queue)
+    const req1 = await store.addSong(room.code, customer.id, "PEND0000001");
+    const req2 = await store.addSong(room.code, customer.id, "PEND0000002");
+    expect("error" in req1 || "error" in req2).toBe(false);
+    if ("error" in req1 || "error" in req2) throw new Error("Add failed");
+    expect(req1.pendingApproval).toBe(true);
+    expect(req2.pendingApproval).toBe(true);
+    expect(store.getRoom(room.code)?.queue).toHaveLength(0);
+    expect(store.getRoom(room.code)?.pendingQueue).toHaveLength(2);
+
+    // Non-moderator cannot approve
+    expect("error" in store.approvePendingSong(room.code, customer.id, req1.item.id)).toBe(true);
+
+    // Barista approves req1 -> moves into live queue; rejects req2 -> moves into history as REMOVED
+    const approved = store.approvePendingSong(room.code, barista.id, req1.item.id);
+    expect("error" in approved).toBe(false);
+    expect(store.getRoom(room.code)?.queue.map((q) => q.id)).toEqual([req1.item.id]);
+
+    const rejected = store.rejectPendingSong(room.code, barista.id, req2.item.id);
+    expect("error" in rejected).toBe(false);
+    expect(store.getRoom(room.code)?.pendingQueue).toHaveLength(0);
+    expect(
+      store.getRoom(room.code)?.history.some((h) => h.id === req2.item.id && h.status === "REMOVED")
+    ).toBe(true);
+
+    // Removing Staff PIN clears hasStaffPin
+    const clearPin = store.setStaffPin(room.code, barista.id, null);
+    expect("error" in clearPin).toBe(false);
+    expect(store.getRoom(room.code)?.room.hasStaffPin).toBe(false);
+
+    // Venue Branding Studio settings sanitization: themes, custom hex, promo slides, logo data URL, menu/review URLs
+    const brandingRes = store.updateSettings(room.code, barista.id, {
+      settings: {
+        venueTheme: "warm_cafe",
+        venueCustomHex: "#d97706",
+        venueLogoUrl: "data:image/webp;base64,AAAA",
+        venueMenuUrl: "https://himalayanjava.com/menu",
+        venueReviewUrl: "javascript:alert(1)", // should be stripped to ""
+        venueSocialHandle: "@himalayanjava",
+        venueInterstitialEnabled: true,
+        venuePromoSlides: [
+          { id: "s1", title: "Iced Caramel Latte", badge: "Rs. 280", subtitle: "2-for-1 till 7PM" },
+          { id: "s2", title: "   " }, // empty title should be filtered out
+        ],
+      },
+    });
+    expect("error" in brandingRes).toBe(false);
+    const updatedSettings = store.getRoom(room.code)?.room.settings;
+    expect(updatedSettings?.venueTheme).toBe("warm_cafe");
+    expect(updatedSettings?.venueCustomHex).toBe("#d97706");
+    expect(updatedSettings?.venueMenuUrl).toBe("https://himalayanjava.com/menu");
+    expect(updatedSettings?.venueReviewUrl).toBe("");
+    expect(updatedSettings?.venuePromoSlides).toHaveLength(1);
+    expect(updatedSettings?.venueInterstitialEnabled).toBe(true);
+
+    // Unsafe logo protocol rejected
+    const badLogo = store.updateSettings(room.code, barista.id, {
+      settings: { venueLogoUrl: "javascript:evil()" },
+    });
+    expect("error" in badLogo).toBe(true);
+  });
 });

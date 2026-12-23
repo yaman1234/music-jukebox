@@ -42,15 +42,18 @@ function isModerator(participant: Participant | undefined): boolean {
 interface InternalRoomState {
   room: Room;
   passcodeHash?: string;
+  staffPinHash?: string;
   participants: Map<string, Participant>;
   guestTokenToParticipantId: Map<string, string>;
   participantIdToTokenHash: Map<string, string>;
   bannedTokenHashes: Set<string>;
   queue: QueueItem[];
+  pendingQueue: QueueItem[];
   history: QueueItem[];
   chatMessages: ChatMessage[];
   playback: PlaybackState;
   skipVotes: Map<string, "skip" | "keep">;
+  staffAuthAttempts: Map<string, number[]>;
   originalHostId?: string;
   originalHostReclaimUntilMs?: number;
   emptySinceMs?: number;
@@ -70,6 +73,7 @@ const DEFAULT_SETTINGS: RoomSettings = {
   smoothFadeEnabled: false,
   unlisted: false,
   loopPlaylist: false,
+  approvalRequired: false,
 };
 
 function generateRoomCode(): string {
@@ -92,6 +96,7 @@ export class RoomStore {
   private hydrateState(entry: {
     room: Room;
     passcodeHash?: string;
+    staffPinHash?: string;
     participants: Array<{ participant: Participant; guestTokenHash: string }>;
     items: QueueItem[];
   }): InternalRoomState {
@@ -115,6 +120,7 @@ export class RoomStore {
 
     let playingItem = entry.items.find((i) => i.status === "PLAYING") ?? null;
     const queuedItems = sortQueue(entry.items.filter((i) => i.status === "QUEUED"));
+    const pendingItems = entry.items.filter((i) => i.status === "PENDING");
     const historyItems = entry.items.filter(
       (i) => i.status === "PLAYED" || i.status === "SKIPPED" || i.status === "REMOVED"
     );
@@ -132,11 +138,13 @@ export class RoomStore {
     const state: InternalRoomState = {
       room: entry.room,
       passcodeHash: entry.passcodeHash,
+      staffPinHash: entry.staffPinHash,
       participants,
       guestTokenToParticipantId,
       participantIdToTokenHash,
       bannedTokenHashes: new Set(),
       queue: queuedItems,
+      pendingQueue: pendingItems,
       history: historyItems,
       chatMessages: [],
       playback: {
@@ -146,6 +154,7 @@ export class RoomStore {
         offsetSec: 0,
       },
       skipVotes: new Map(),
+      staffAuthAttempts: new Map(),
       emptySinceMs: Date.now(),
     };
 
@@ -227,6 +236,7 @@ export class RoomStore {
           : {}),
       },
       hasPasscode: Boolean(passcodeHash),
+      hasStaffPin: false,
       status: "ACTIVE",
       createdAt: now,
     };
@@ -250,6 +260,7 @@ export class RoomStore {
       participantIdToTokenHash: new Map([[hostId, hostTokenHash]]),
       bannedTokenHashes: new Set(),
       queue: [],
+      pendingQueue: [],
       history: [],
       chatMessages: [],
       playback: {
@@ -259,6 +270,7 @@ export class RoomStore {
         offsetSec: 0,
       },
       skipVotes: new Map(),
+      staffAuthAttempts: new Map(),
     };
 
     const preset = getMoodPresetById(options?.moodPresetId);
@@ -340,11 +352,13 @@ export class RoomStore {
       participant.role = "ADMIN";
       state.room.hostParticipantId = participant.id;
       this.db?.saveParticipant(participant, tokenHash);
-      this.db?.saveRoom(state.room, state.passcodeHash);
+      this.db?.saveRoom(state.room, state.passcodeHash, state.staffPinHash);
     };
 
     const maybeAutoClaimHost = (participant: Participant, tokenHash: string): boolean => {
       if (participant.role === "ADMIN" || participant.nickname === "TV Display") return false;
+      // Venue Lock: when a Staff PIN is set, random guests can NEVER auto-claim Host
+      if (state.staffPinHash && participant.role !== "CO_HOST") return false;
       const currentHost = state.participants.get(state.room.hostParticipantId);
       if (currentHost?.isConnected && currentHost.nickname !== "TV Display") return false;
 
@@ -522,7 +536,7 @@ export class RoomStore {
       if (now - emptySince >= maxEmptyMs) {
         state.room.status = "ENDED";
         state.room.endedAt = new Date(now).toISOString();
-        this.db?.saveRoom(state.room, state.passcodeHash);
+        this.db?.saveRoom(state.room, state.passcodeHash, state.staffPinHash);
         endedCodes.push(code);
       }
     }
@@ -578,7 +592,9 @@ export class RoomStore {
     participantId: string,
     urlOrId: string,
     overrides?: { title?: string; channelName?: string; durationSec?: number; dedication?: string }
-  ): Promise<{ item: QueueItem; startedPlaying: boolean; state: InternalRoomState } | { error: string }> {
+  ): Promise<
+    { item: QueueItem; startedPlaying: boolean; pendingApproval?: boolean; state: InternalRoomState } | { error: string }
+  > {
     const state = this.getRoom(code);
     if (!state) return { error: "Room not found" };
 
@@ -594,8 +610,9 @@ export class RoomStore {
 
     const isDuplicate =
       state.playback.nowPlaying?.youtubeVideoId === videoId ||
-      state.queue.some((q) => q.youtubeVideoId === videoId);
-    if (isDuplicate) return { error: "That song is already in the queue" };
+      state.queue.some((q) => q.youtubeVideoId === videoId) ||
+      state.pendingQueue.some((q) => q.youtubeVideoId === videoId);
+    if (isDuplicate) return { error: "That song is already playing, queued, or pending approval" };
 
     const userQueuedCount = state.queue.filter((q) => q.addedByParticipantId === participantId).length;
     if (
@@ -649,6 +666,14 @@ export class RoomStore {
       addedAt: new Date().toISOString(),
     };
 
+    // Venue Approval Queue: guest requests wait for Host/Co-Host approval
+    if (state.room.settings.approvalRequired && !isModerator(participant)) {
+      item.status = "PENDING";
+      state.pendingQueue.push(item);
+      this.db?.saveQueueItem(item);
+      return { item, startedPlaying: false, pendingApproval: true, state };
+    }
+
     let startedPlaying = false;
     if (!state.playback.nowPlaying) {
       item.status = "PLAYING";
@@ -667,6 +692,148 @@ export class RoomStore {
 
     this.db?.saveQueueItem(item);
     return { item, startedPlaying, state };
+  }
+
+  approvePendingSong(
+    code: string,
+    actorId: string,
+    queueItemId: string
+  ): { item: QueueItem; startedPlaying: boolean; state: InternalRoomState } | { error: string } {
+    const state = this.getRoom(code);
+    if (!state) return { error: "Room not found" };
+    const actor = state.participants.get(actorId);
+    if (!actor || !isModerator(actor)) {
+      return { error: "Only the host or co-host can approve songs" };
+    }
+    const idx = state.pendingQueue.findIndex((i) => i.id === queueItemId);
+    if (idx === -1) return { error: "Pending song not found" };
+
+    const [item] = state.pendingQueue.splice(idx, 1);
+    let startedPlaying = false;
+    if (!state.playback.nowPlaying) {
+      item.status = "PLAYING";
+      item.playedAt = new Date().toISOString();
+      state.playback = {
+        nowPlaying: item,
+        isPlaying: true,
+        startedAtServerMs: Date.now(),
+        offsetSec: 0,
+      };
+      state.skipVotes.clear();
+      startedPlaying = true;
+    } else {
+      item.status = "QUEUED";
+      state.queue = sortQueue([...state.queue, item]);
+    }
+
+    this.db?.saveQueueItem(item);
+    return { item, startedPlaying, state };
+  }
+
+  rejectPendingSong(
+    code: string,
+    actorId: string,
+    queueItemId: string
+  ): { rejectedItem: QueueItem; state: InternalRoomState } | { error: string } {
+    const state = this.getRoom(code);
+    if (!state) return { error: "Room not found" };
+    const actor = state.participants.get(actorId);
+    if (!actor || !isModerator(actor)) {
+      return { error: "Only the host or co-host can reject songs" };
+    }
+    const idx = state.pendingQueue.findIndex((i) => i.id === queueItemId);
+    if (idx === -1) return { error: "Pending song not found" };
+
+    const [rejectedItem] = state.pendingQueue.splice(idx, 1);
+    rejectedItem.status = "REMOVED";
+    state.history.push(rejectedItem);
+    this.db?.saveQueueItem(rejectedItem);
+    return { rejectedItem, state };
+  }
+
+  setStaffPin(
+    code: string,
+    actorId: string,
+    newPin: string
+  ): { state: InternalRoomState; hasStaffPin: boolean } | { error: string } {
+    const state = this.getRoom(code);
+    if (!state) return { error: "Room not found" };
+    const actor = state.participants.get(actorId);
+    if (!actor || actor.role !== "ADMIN") {
+      return { error: "Only the room host can set or change the Staff PIN" };
+    }
+
+    const cleaned = (newPin ?? "").trim();
+    if (!cleaned) {
+      state.staffPinHash = undefined;
+      state.room.hasStaffPin = false;
+      this.db?.saveRoom(state.room, state.passcodeHash, undefined);
+      return { state, hasStaffPin: false };
+    }
+
+    if (cleaned.length < 4 || cleaned.length > 16) {
+      return { error: "Staff PIN must be 4 to 16 characters" };
+    }
+
+    state.staffPinHash = hashToken(cleaned);
+    state.room.hasStaffPin = true;
+    this.db?.saveRoom(state.room, state.passcodeHash, state.staffPinHash);
+    return { state, hasStaffPin: true };
+  }
+
+  authenticateStaff(
+    code: string,
+    participantId: string,
+    staffPin: string,
+    desiredRole: "ADMIN" | "CO_HOST"
+  ): { state: InternalRoomState; participant: Participant } | { error: string } {
+    const state = this.getRoom(code);
+    if (!state) return { error: "Room not found" };
+    if (!state.staffPinHash) {
+      return { error: "This room does not have a Staff PIN enabled" };
+    }
+    const participant = state.participants.get(participantId);
+    if (!participant) return { error: "Participant not found in room" };
+
+    // Rate limit: max 5 failed attempts per 60 seconds per participant
+    const now = Date.now();
+    const recent = (state.staffAuthAttempts.get(participantId) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= 5) {
+      return { error: "Too many PIN attempts — please wait a minute and try again" };
+    }
+
+    const provided = staffPin.trim();
+    if (!provided || hashToken(provided) !== state.staffPinHash) {
+      recent.push(now);
+      state.staffAuthAttempts.set(participantId, recent);
+      return { error: "Invalid Staff PIN" };
+    }
+
+    state.staffAuthAttempts.delete(participantId);
+    const tokenHash = state.participantIdToTokenHash.get(participant.id);
+
+    if (desiredRole === "ADMIN") {
+      for (const p of state.participants.values()) {
+        if (p.id !== participant.id && p.role === "ADMIN") {
+          p.role = "CO_HOST";
+          const oldHash = state.participantIdToTokenHash.get(p.id);
+          if (oldHash) this.db?.saveParticipant(p, oldHash);
+        }
+      }
+      participant.role = "ADMIN";
+      state.room.hostParticipantId = participant.id;
+      state.originalHostId = undefined;
+      state.originalHostReclaimUntilMs = undefined;
+      if (tokenHash) this.db?.saveParticipant(participant, tokenHash);
+      this.db?.saveRoom(state.room, state.passcodeHash, state.staffPinHash);
+    } else {
+      if (participant.role !== "ADMIN") {
+        participant.role = "CO_HOST";
+        if (tokenHash) this.db?.saveParticipant(participant, tokenHash);
+      }
+    }
+
+    return { state, participant };
   }
 
   async importPlaylist(
@@ -1382,7 +1549,7 @@ export class RoomStore {
       const targetHash = state.participantIdToTokenHash.get(target.id);
       if (actorHash) this.db?.saveParticipant(actor, actorHash);
       if (targetHash) this.db?.saveParticipant(target, targetHash);
-      this.db?.saveRoom(state.room, state.passcodeHash);
+      this.db?.saveRoom(state.room, state.passcodeHash, state.staffPinHash);
     }
 
     return { state };
@@ -1434,7 +1601,10 @@ export class RoomStore {
     const pool = connectedOthers.filter((p) => p.nickname !== "TV Display");
     if (pool.length === 0) return null;
 
-    const candidate = pool.find((p) => p.role === "CO_HOST") ?? pool[0];
+    // Venue Lock: when a Staff PIN is set, only auto-transfer to a connected CO_HOST (never a random GUEST)
+    const candidate = state.staffPinHash
+      ? pool.find((p) => p.role === "CO_HOST")
+      : (pool.find((p) => p.role === "CO_HOST") ?? pool[0]);
     if (!candidate) return null;
 
     for (const p of state.participants.values()) {
@@ -1450,7 +1620,7 @@ export class RoomStore {
 
     const newHash = state.participantIdToTokenHash.get(candidate.id);
     if (newHash) this.db?.saveParticipant(candidate, newHash);
-    this.db?.saveRoom(state.room, state.passcodeHash);
+    this.db?.saveRoom(state.room, state.passcodeHash, state.staffPinHash);
 
     return { state, newHost: candidate };
   }
@@ -1470,9 +1640,84 @@ export class RoomStore {
     if (updates.playbackMode) state.room.playbackMode = updates.playbackMode;
     if (updates.votingMode) state.room.votingMode = updates.votingMode;
     if (updates.settings) {
-      state.room.settings = { ...state.room.settings, ...updates.settings };
+      const sanitized: Partial<RoomSettings> = { ...updates.settings };
+      if (sanitized.venueName !== undefined) {
+        sanitized.venueName = sanitized.venueName.trim().slice(0, 60);
+      }
+      if (sanitized.venueTagline !== undefined) {
+        sanitized.venueTagline = sanitized.venueTagline.trim().slice(0, 90);
+      }
+      if (sanitized.venueLogoUrl !== undefined) {
+        const logo = sanitized.venueLogoUrl.trim();
+        const isSafeLogo =
+          logo === "" ||
+          ((logo.startsWith("https://") ||
+            logo.startsWith("http://") ||
+            logo.startsWith("data:image/")) &&
+            logo.length <= 70_000);
+        if (!isSafeLogo) {
+          return { error: "Venue logo must be an image upload (under 50KB) or an http(s) URL" };
+        }
+        sanitized.venueLogoUrl = logo;
+      }
+      if (sanitized.venueCustomHex !== undefined) {
+        const hex = sanitized.venueCustomHex.trim();
+        sanitized.venueCustomHex = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : "";
+      }
+      if (sanitized.venueTheme !== undefined) {
+        const validThemes = new Set(["midnight", "warm_cafe", "daylight", "neon_club"]);
+        if (!validThemes.has(sanitized.venueTheme)) {
+          sanitized.venueTheme = "midnight";
+        }
+      }
+      if (sanitized.venueMenuUrl !== undefined) {
+        const url = sanitized.venueMenuUrl.trim().slice(0, 300);
+        sanitized.venueMenuUrl =
+          url === "" || url.startsWith("https://") || url.startsWith("http://") ? url : "";
+      }
+      if (sanitized.venueReviewUrl !== undefined) {
+        const url = sanitized.venueReviewUrl.trim().slice(0, 300);
+        sanitized.venueReviewUrl =
+          url === "" || url.startsWith("https://") || url.startsWith("http://") ? url : "";
+      }
+      if (sanitized.venueSocialHandle !== undefined) {
+        sanitized.venueSocialHandle = sanitized.venueSocialHandle.trim().slice(0, 50);
+      }
+      if (sanitized.venueBannerText !== undefined) {
+        sanitized.venueBannerText = sanitized.venueBannerText.trim().slice(0, 240);
+      }
+      if (sanitized.venueBannerStyle !== undefined) {
+        const validStyles = new Set(["marquee", "shimmer", "pulse", "neon_ticker"]);
+        if (!validStyles.has(sanitized.venueBannerStyle)) {
+          sanitized.venueBannerStyle = "marquee";
+        }
+      }
+      if (sanitized.venuePromoSlides !== undefined) {
+        sanitized.venuePromoSlides = sanitized.venuePromoSlides
+          .slice(0, 5)
+          .map((slide) => {
+            const img = (slide.imageUrl ?? "").trim();
+            const safeImg =
+              img === "" ||
+              ((img.startsWith("https://") ||
+                img.startsWith("http://") ||
+                img.startsWith("data:image/")) &&
+                img.length <= 90_000)
+                ? img
+                : "";
+            return {
+              id: (slide.id || crypto.randomUUID()).slice(0, 48),
+              title: (slide.title ?? "").trim().slice(0, 80),
+              subtitle: (slide.subtitle ?? "").trim().slice(0, 120) || undefined,
+              badge: (slide.badge ?? "").trim().slice(0, 24) || undefined,
+              imageUrl: safeImg || undefined,
+            };
+          })
+          .filter((slide) => slide.title.length > 0);
+      }
+      state.room.settings = { ...state.room.settings, ...sanitized };
     }
-    this.db?.saveRoom(state.room, state.passcodeHash);
+    this.db?.saveRoom(state.room, state.passcodeHash, state.staffPinHash);
     return { state };
   }
 
@@ -1514,7 +1759,7 @@ export class RoomStore {
 
     state.room.status = "ENDED";
     state.room.endedAt = new Date().toISOString();
-    this.db?.saveRoom(state.room, state.passcodeHash);
+    this.db?.saveRoom(state.room, state.passcodeHash, state.staffPinHash);
 
     const played = state.history.filter((t) => t.status === "PLAYED" || t.status === "SKIPPED");
     const wrapped = this.buildWrapped(state.room, [...state.participants.values()], played);
@@ -1808,6 +2053,10 @@ export class RoomStore {
     };
   }
 
+  getClientPendingQueue(state: InternalRoomState): QueueItem[] {
+    return [...state.pendingQueue];
+  }
+
   getSnapshot(state: InternalRoomState, self: Participant): RoomSnapshot {
     return {
       room: state.room,
@@ -1815,6 +2064,7 @@ export class RoomStore {
       participants: [...state.participants.values()],
       playback: this.getClientPlayback(state),
       queue: this.getClientQueue(state),
+      pendingQueue: this.getClientPendingQueue(state),
       history: this.getClientHistory(state),
       chatMessages: state.chatMessages,
       skipState: this.getSkipState(state),

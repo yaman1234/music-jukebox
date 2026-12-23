@@ -9,12 +9,15 @@ import {
   ArrowLeft,
   ArrowUp,
   Bot,
+  Building2,
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Coins,
   Copy,
   Crown,
+  ExternalLink,
   EyeOff,
   GripVertical,
   Headphones,
@@ -40,6 +43,8 @@ import {
   Scissors,
   Send,
   Settings,
+  Shield,
+  ShieldCheck,
   SkipForward,
   Smile,
   Trash2,
@@ -49,6 +54,7 @@ import {
   UserX,
   Volume2,
   VolumeX,
+  Wifi,
   WifiOff,
   X,
   Zap,
@@ -76,8 +82,10 @@ import { SkipTugOfWar } from "@/components/SkipTugOfWar";
 import { PartyWrappedModal } from "@/components/PartyWrappedModal";
 import { LyricsPanel } from "@/components/LyricsPanel";
 import { CinemaLyricsOverlay } from "@/components/CinemaLyricsOverlay";
+import { VenueStudioModal } from "@/components/VenueStudioModal";
 import { saveRecentRoom } from "@/lib/recentRooms";
 import { createPlaybackClock, usePlaybackTime, type PlaybackClock } from "@/lib/playbackClock";
+import { resolveVenueTheme } from "@/lib/venueTheme";
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
 
@@ -175,6 +183,12 @@ export default function RoomPage() {
   const [mySkipChoice, setMySkipChoice] = useState<"skip" | "keep" | null>(null);
   const [reactions, setReactions] = useState<FloatingReactionItem[]>([]);
   const [wrapped, setWrapped] = useState<WrappedSummary | null>(null);
+  const [showStaffModal, setShowStaffModal] = useState(false);
+  const [showVenueStudio, setShowVenueStudio] = useState(false);
+  const [showWifiInfo, setShowWifiInfo] = useState(false);
+  const [staffPinInput, setStaffPinInput] = useState("");
+  const [staffAuthError, setStaffAuthError] = useState<string | null>(null);
+  const [staffAuthLoading, setStaffAuthLoading] = useState(false);
 
   const showTransientNotice = useCallback((message: string) => {
     setNotice(message);
@@ -232,9 +246,16 @@ export default function RoomPage() {
         );
       });
 
-      socket.on("queue:updated", ({ queue, history }) => {
+      socket.on("queue:updated", ({ queue, history, pendingQueue }) => {
         setSnapshot((prev) =>
-          prev ? { ...prev, queue, history: history ?? prev.history } : prev
+          prev
+            ? {
+                ...prev,
+                queue,
+                history: history ?? prev.history,
+                pendingQueue: pendingQueue ?? prev.pendingQueue,
+              }
+            : prev
         );
       });
 
@@ -275,12 +296,18 @@ export default function RoomPage() {
         }
       });
 
-      socket.on("room:settings_updated", ({ playbackMode, votingMode, settings }) => {
+      socket.on("room:settings_updated", ({ playbackMode, votingMode, settings, hasStaffPin }) => {
         setSnapshot((prev) =>
           prev
             ? {
                 ...prev,
-                room: { ...prev.room, playbackMode, votingMode, settings },
+                room: {
+                  ...prev.room,
+                  playbackMode,
+                  votingMode,
+                  settings,
+                  hasStaffPin: hasStaffPin !== undefined ? hasStaffPin : prev.room.hasStaffPin,
+                },
               }
             : prev
         );
@@ -406,16 +433,18 @@ export default function RoomPage() {
   }, [rightTab, snapshot?.chatMessages?.length]);
 
   useEffect(() => {
-    if (!showSettings && !cinemaMode) return;
+    if (!showSettings && !cinemaMode && !showStaffModal && !showVenueStudio) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setShowSettings(false);
         setCinemaMode(false);
+        setShowStaffModal(false);
+        setShowVenueStudio(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showSettings, cinemaMode]);
+  }, [showSettings, cinemaMode, showStaffModal, showVenueStudio]);
 
   function handleJoinWithNickname(e: React.FormEvent) {
     e.preventDefault();
@@ -564,6 +593,62 @@ export default function RoomPage() {
       setAdding(false);
       if (!res.ok) {
         setStatusError(res.error ?? "Could not add song");
+      } else if (res.data?.pendingApproval) {
+        showTransientNotice("⏳ Song sent to Host for approval!");
+      }
+    });
+  }
+
+  function handleApprovePending(queueItemId: string) {
+    socketRef.current?.emit("queue:approve", { roomCode, queueItemId }, (res) => {
+      if (!res.ok && res.error) {
+        setStatusError(res.error);
+      } else {
+        showTransientNotice("✓ Song approved and added to queue!");
+      }
+    });
+  }
+
+  function handleRejectPending(queueItemId: string) {
+    socketRef.current?.emit("queue:reject", { roomCode, queueItemId }, (res) => {
+      if (!res.ok && res.error) setStatusError(res.error);
+    });
+  }
+
+  function handleSetStaffPin(pin: string | null): Promise<{ ok: boolean; error?: string }> {
+    return new Promise((resolve) => {
+      if (!socketRef.current) {
+        resolve({ ok: false, error: "Not connected" });
+        return;
+      }
+      socketRef.current.emit("room:set_staff_pin", { roomCode, staffPin: pin ?? "" }, (res) => {
+        resolve(res);
+      });
+    });
+  }
+
+  function handleStaffAuth(desiredRole: "ADMIN" | "CO_HOST") {
+    if (!socketRef.current || staffAuthLoading) return;
+    const trimmed = staffPinInput.trim();
+    if (!trimmed) {
+      setStaffAuthError("Please enter the Staff PIN.");
+      return;
+    }
+    setStaffAuthLoading(true);
+    setStaffAuthError(null);
+    socketRef.current.emit("room:staff_auth", { roomCode, staffPin: trimmed, desiredRole }, (res) => {
+      setStaffAuthLoading(false);
+      if (!res.ok) {
+        setStaffAuthError(res.error ?? "Invalid Staff PIN");
+      } else {
+        setShowStaffModal(false);
+        setStaffPinInput("");
+        setStaffAuthError(null);
+        showTransientNotice(
+          desiredRole === "ADMIN"
+            ? "👑 Authenticated! You are now the Venue Host."
+            : "🛡️ Authenticated! You are now a Venue Co-Host."
+        );
       }
     });
   }
@@ -830,7 +915,10 @@ export default function RoomPage() {
   const nowPlaying = snapshot.playback.nowPlaying;
   const isPlaying = snapshot.playback.isPlaying;
   const { settings, playbackMode, votingMode } = snapshot.room;
+  const pendingQueue = snapshot.pendingQueue ?? [];
   const durationSec = nowPlaying?.durationSec ?? 0;
+  const venueTheme = resolveVenueTheme(settings);
+  const hasVenueBrand = Boolean(settings.venueName?.trim());
 
   const leaderboard = [...snapshot.participants]
     .filter((p) => p.karmaScore > 0)
@@ -839,6 +927,12 @@ export default function RoomPage() {
 
   return (
     <main className="mx-auto max-w-7xl overflow-x-clip px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6">
+      {hasVenueBrand && (
+        <div
+          className="mb-2.5 h-1 w-full rounded-full opacity-90"
+          style={{ backgroundColor: venueTheme.brandHex }}
+        />
+      )}
       <header className="mb-3 flex flex-col gap-2 border-b border-zinc-800 pb-2.5 sm:mb-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pb-3">
         <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start sm:gap-3">
           <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
@@ -850,10 +944,17 @@ export default function RoomPage() {
             >
               <ArrowLeft className="h-4 w-4" />
             </Link>
+            {hasVenueBrand && settings.venueLogoUrl?.trim() && (
+              <img
+                src={settings.venueLogoUrl}
+                alt={settings.venueName}
+                className="mt-0.5 h-10 w-10 shrink-0 rounded-xl bg-white/10 object-contain p-1 ring-1 ring-white/15 sm:h-11 sm:w-11"
+              />
+            )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="break-words text-lg font-bold leading-tight sm:text-2xl">
-                  {snapshot.room.name}
+                  {hasVenueBrand ? settings.venueName : snapshot.room.name}
                 </h1>
                 {settings.unlisted && (
                   <span
@@ -864,6 +965,11 @@ export default function RoomPage() {
                   </span>
                 )}
               </div>
+              {hasVenueBrand && settings.venueTagline?.trim() && (
+                <p className="mt-0.5 truncate text-xs text-zinc-300">
+                  {settings.venueTagline}
+                </p>
+              )}
               <p className="mt-0.5 text-[11px] text-zinc-400 sm:text-sm">
                 <span className="font-mono font-semibold text-violet-400">{roomCode}</span> ·{" "}
                 {snapshot.self.role === "ADMIN"
@@ -888,6 +994,14 @@ export default function RoomPage() {
                 {settings.loopPlaylist && (
                   <span className="ml-1 inline-flex items-center gap-0.5 text-[11px] text-emerald-400 sm:text-xs">
                     · <Repeat className="h-3 w-3" /> Loop
+                  </span>
+                )}
+                {snapshot.room.hasStaffPin && (
+                  <span
+                    className="ml-1 inline-flex items-center gap-0.5 text-[11px] text-amber-300 sm:text-xs"
+                    title="Venue Ownership Lock active — Staff PIN required to claim Host"
+                  >
+                    · <ShieldCheck className="h-3 w-3" /> Venue
                   </span>
                 )}
               </p>
@@ -959,6 +1073,20 @@ export default function RoomPage() {
             >
               <Tv className="h-3.5 w-3.5 text-fuchsia-400" /> TV
             </Link>
+            {snapshot.room.hasStaffPin && !isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStaffAuthError(null);
+                  setStaffPinInput("");
+                  setShowStaffModal(true);
+                  setShowMobileMenu(false);
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 py-2 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30"
+              >
+                <Shield className="h-3.5 w-3.5" /> Staff
+              </button>
+            )}
             {isModerator && (
               <>
                 <button
@@ -995,6 +1123,16 @@ export default function RoomPage() {
                   }`}
                 >
                   <Settings className="h-3.5 w-3.5" /> Rules
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowVenueStudio(true);
+                    setShowMobileMenu(false);
+                  }}
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-2.5 py-2 text-xs font-medium text-zinc-200 ring-1 ring-zinc-800"
+                >
+                  <Building2 className="h-3.5 w-3.5 text-violet-400" /> Venue
                 </button>
               </>
             )}
@@ -1051,6 +1189,20 @@ export default function RoomPage() {
           >
             <Tv className="h-3.5 w-3.5 text-fuchsia-400" /> TV
           </Link>
+          {snapshot.room.hasStaffPin && !isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setStaffAuthError(null);
+                setStaffPinInput("");
+                setShowStaffModal(true);
+              }}
+              className="flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3.5 py-1.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30 transition hover:bg-amber-500/25"
+              title="Staff Login with Venue PIN"
+            >
+              <Shield className="h-3.5 w-3.5" /> Staff
+            </button>
+          )}
           {isModerator && (
             <>
               <button
@@ -1084,6 +1236,13 @@ export default function RoomPage() {
               >
                 <Settings className="h-3.5 w-3.5" /> Rules
               </button>
+              <button
+                onClick={() => setShowVenueStudio(true)}
+                className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-300 ring-1 ring-zinc-800 transition hover:bg-zinc-800"
+                title="Open Venue Branding Studio"
+              >
+                <Building2 className="h-3.5 w-3.5 text-violet-400" /> Venue
+              </button>
             </>
           )}
           {isAdmin && (
@@ -1097,6 +1256,52 @@ export default function RoomPage() {
           )}
         </div>
       </header>
+
+      {/* Branded Venue Guest Bar (Menu Link, 1-Tap Free Wi-Fi, Social Handle) */}
+      {(settings.venueMenuUrl?.trim() ||
+        settings.venueWifiName?.trim() ||
+        settings.venueSocialHandle?.trim()) && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          {settings.venueMenuUrl?.trim() && (
+            <a
+              href={settings.venueMenuUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
+              style={{ backgroundColor: venueTheme.brandHex }}
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> View Menu
+            </a>
+          )}
+          {settings.venueWifiName?.trim() && (
+            <button
+              type="button"
+              onClick={() => setShowWifiInfo((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/90 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800"
+            >
+              <Wifi className="h-3.5 w-3.5" style={{ color: venueTheme.brandHex }} />
+              {showWifiInfo ? (
+                <span>
+                  <strong>{settings.venueWifiName}</strong>
+                  {settings.venueWifiPassword?.trim() ? (
+                    <>
+                      {" · "}
+                      <span className="font-mono text-zinc-300">{settings.venueWifiPassword}</span>
+                    </>
+                  ) : null}
+                </span>
+              ) : (
+                <span>Free Wi-Fi</span>
+              )}
+            </button>
+          )}
+          {settings.venueSocialHandle?.trim() && (
+            <span className="inline-flex items-center rounded-full border border-zinc-800 bg-zinc-900/60 px-3 py-1.5 text-xs font-medium text-zinc-300">
+              {settings.venueSocialHandle}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Host / Co-Host Room Rules Modal (overlay — never shifts or scrolls the page) */}
       {isModerator && showSettings && (
@@ -1388,6 +1593,32 @@ export default function RoomPage() {
                     {settings.keepPlayingWhenEmpty ? "On" : "Off"}
                   </button>
                 </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-2 sm:col-span-2">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-amber-400" /> Staff Approval Queue
+                    </p>
+                    <p className="truncate text-[10px] text-zinc-400">
+                      Guest song requests wait for Host/Co-Host approval before queueing
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { approvalRequired: !settings.approvalRequired },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      settings.approvalRequired
+                        ? "bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.approvalRequired ? "On" : "Off"}
+                  </button>
+                </div>
               </div>
 
               {/* Compact Sliders Row */}
@@ -1496,6 +1727,33 @@ export default function RoomPage() {
                     className="accent-violet-500"
                   />
                 </label>
+              </div>
+
+              {/* Venue Branding Studio Launcher */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/30 bg-violet-500/10 p-3">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-white">
+                    <Building2 className="h-3.5 w-3.5 text-violet-300" /> Venue Branding Studio
+                    {snapshot.room.hasStaffPin && (
+                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/40">
+                        PIN Locked
+                      </span>
+                    )}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-300">
+                    Upload logo, choose TV themes, add photo promo cards, Wi-Fi, menu link &amp; Staff PIN.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSettings(false);
+                    setShowVenueStudio(true);
+                  }}
+                  className="shrink-0 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-violet-500"
+                >
+                  Open Venue Studio
+                </button>
               </div>
             </div>
 
@@ -1925,6 +2183,14 @@ export default function RoomPage() {
               >
                 {snapshot.queue.length}
               </span>
+              {pendingQueue.length > 0 && (
+                <span
+                  className="rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-950"
+                  title={`${pendingQueue.length} pending approval`}
+                >
+                  +{pendingQueue.length}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -2293,6 +2559,69 @@ export default function RoomPage() {
             </section>
           ) : (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3">
+              {/* Pending Approval Queue (Staff see all requests; Guests see their own) */}
+              {pendingQueue.length > 0 && (
+                <div className="mb-3 rounded-xl border border-amber-500/35 bg-amber-500/5 p-2.5">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                      <Clock className="h-3.5 w-3.5" />
+                      {isModerator
+                        ? `Pending Approval (${pendingQueue.length})`
+                        : `Your Pending Requests (${pendingQueue.length})`}
+                    </p>
+                  </div>
+                  <ul className="space-y-1.5">
+                    {pendingQueue.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex flex-col gap-2 rounded-lg border border-amber-500/20 bg-zinc-950/80 p-2 sm:flex-row sm:items-center"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <img
+                            src={item.thumbnailUrl}
+                            alt={item.title}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-9 w-14 shrink-0 rounded object-cover"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-semibold text-zinc-100">
+                              {item.title}
+                            </p>
+                            <p className="truncate text-[11px] text-zinc-400">
+                              Requested by {item.addedByNickname}
+                              {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""}
+                            </p>
+                          </div>
+                        </div>
+                        {isModerator ? (
+                          <div className="flex shrink-0 items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleApprovePending(item.id)}
+                              className="flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/40 transition hover:bg-emerald-500 hover:text-zinc-950"
+                            >
+                              <Check className="h-3.5 w-3.5" /> Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRejectPending(item.id)}
+                              className="flex items-center gap-1 rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-300 ring-1 ring-rose-500/30 transition hover:bg-rose-500 hover:text-white"
+                            >
+                              <X className="h-3.5 w-3.5" /> Reject
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="shrink-0 self-end rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300 sm:self-center">
+                            Waiting for Host
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Up Next ({snapshot.queue.length}) — Highest Vote Plays #2
@@ -2534,11 +2863,87 @@ export default function RoomPage() {
         </div>
       )}
 
+      {showStaffModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setShowStaffModal(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
+                <Shield className="h-3.5 w-3.5" /> Venue Staff Login
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowStaffModal(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                aria-label="Close staff login"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <h2 className="mt-1 text-lg font-bold text-white">Enter Staff PIN</h2>
+            <p className="mt-1 text-xs text-zinc-400">
+              Authenticate to control playback, approve songs, or manage venue branding.
+            </p>
+            {staffAuthError && (
+              <p className="mt-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                {staffAuthError}
+              </p>
+            )}
+            <input
+              type="password"
+              maxLength={16}
+              placeholder="Staff PIN"
+              value={staffPinInput}
+              onChange={(e) => setStaffPinInput(e.target.value)}
+              autoFocus
+              className="mt-3 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-center font-mono text-base tracking-widest text-white outline-none focus:border-amber-500"
+            />
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={staffAuthLoading}
+                onClick={() => handleStaffAuth("ADMIN")}
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-40"
+              >
+                <Crown className="h-3.5 w-3.5" /> Claim Host
+              </button>
+              <button
+                type="button"
+                disabled={staffAuthLoading}
+                onClick={() => handleStaffAuth("CO_HOST")}
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-zinc-800 px-3 py-2.5 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 disabled:opacity-40"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> Co-Host
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isModerator && showVenueStudio && (
+        <VenueStudioModal
+          roomCode={roomCode}
+          roomName={snapshot.room.name}
+          settings={settings}
+          hasStaffPin={Boolean(snapshot.room.hasStaffPin)}
+          isAdmin={isAdmin}
+          onSaveSettings={(updates) => handleUpdateSettings({ settings: updates })}
+          onSetStaffPin={handleSetStaffPin}
+          onClose={() => setShowVenueStudio(false)}
+        />
+      )}
+
       {showQrModal && typeof window !== "undefined" && (
         <QrInviteModal
           roomCode={roomCode}
           roomName={snapshot.room.name}
           inviteUrl={window.location.href}
+          settings={settings}
           onClose={() => setShowQrModal(false)}
         />
       )}

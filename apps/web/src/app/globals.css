@@ -41,3 +41,81 @@ body {
 .animate-float-up {
   animation: floatUp 2.6s ease-out forwards;
 }
+
+@keyframes eqBar {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-eq-1 {
+  animation: eqBar 0.75s ease-in-out infinite;
+}
+.animate-eq-2 {
+  animation: eqBar 0.55s ease-in-out 0.15s infinite;
+}
+.animate-eq-3 {
+  animation: eqBar 0.85s ease-in-out 0.3s infinite;
+}
+.animate-eq-4 {
+  animation: eqBar 0.65s ease-in-out 0.1s infinite;
+}
+
+@keyframes fadeSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-slide {
+  animation: fadeSlideIn 0.45s ease-out forwards;
+}
+
+@keyframes marqueeScroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  display: inline-flex;
+  width: max-content;
+  animation: marqueeScroll 22s linear infinite;
+}
+
+@keyframes bannerShimmer {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(260%) skewX(-20deg);
+  }
+}
+
+.animate-banner-shimmer {
+  animation: bannerShimmer 3.6s ease-in-out infinite;
+}
+
+@keyframes bannerGlowPulse {
+  0%, 100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-banner-glow {
+  animation: bannerGlowPulse 2.8s ease-in-out infinite;
+}

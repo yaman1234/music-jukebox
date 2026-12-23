@@ -353,12 +353,22 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
         return;
       }
 
-      ack({ ok: true, data: { item: res.item } });
-      io.to(code).emit("queue:updated", { queue: store.getClientQueue(res.state) });
+      ack({
+        ok: true,
+        data: { item: res.item, pendingApproval: res.pendingApproval },
+      });
+      io.to(code).emit("queue:updated", {
+        queue: store.getClientQueue(res.state),
+        pendingQueue: store.getClientPendingQueue(res.state),
+      });
       const actorName = res.state.room.settings.mysteryMode
         ? "Mystery DJ"
         : res.item.addedByNickname;
-      emitActivity(code, `🎵 ${actorName} added "${res.item.title}"`);
+      if (res.pendingApproval) {
+        emitActivity(code, `⏳ ${actorName} requested "${res.item.title}" (pending approval)`);
+      } else {
+        emitActivity(code, `🎵 ${actorName} added "${res.item.title}"`);
+      }
 
       if (res.startedPlaying) {
         io.to(code).emit("playback:updated", {
@@ -554,6 +564,112 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
           serverNowMs: Date.now(),
         });
         io.to(code).emit("skip:updated", { skipState: store.getSkipState(res.state) });
+      }
+    });
+
+    socket.on("queue:approve", ({ roomCode, queueItemId }, ack) => {
+      if (!activeParticipantId) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const code = roomCode.toUpperCase();
+      const res = store.approvePendingSong(code, activeParticipantId, queueItemId);
+      if ("error" in res) {
+        ack({ ok: false, error: res.error });
+        return;
+      }
+
+      ack({ ok: true });
+      io.to(code).emit("queue:updated", {
+        queue: store.getClientQueue(res.state),
+        pendingQueue: store.getClientPendingQueue(res.state),
+      });
+      const actor = res.state.participants.get(activeParticipantId)?.nickname ?? "Staff";
+      emitActivity(code, `✅ ${actor} approved "${res.item.title}"`);
+      if (res.startedPlaying) {
+        io.to(code).emit("playback:updated", {
+          playback: store.getClientPlayback(res.state),
+          serverNowMs: Date.now(),
+        });
+        io.to(code).emit("skip:updated", { skipState: store.getSkipState(res.state) });
+      }
+    });
+
+    socket.on("queue:reject", ({ roomCode, queueItemId }, ack) => {
+      if (!activeParticipantId) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const code = roomCode.toUpperCase();
+      const res = store.rejectPendingSong(code, activeParticipantId, queueItemId);
+      if ("error" in res) {
+        ack({ ok: false, error: res.error });
+        return;
+      }
+
+      ack({ ok: true });
+      io.to(code).emit("queue:updated", {
+        queue: store.getClientQueue(res.state),
+        pendingQueue: store.getClientPendingQueue(res.state),
+        history: store.getClientHistory(res.state),
+      });
+      const actor = res.state.participants.get(activeParticipantId)?.nickname ?? "Staff";
+      emitActivity(code, `❌ ${actor} declined "${res.rejectedItem.title}"`);
+    });
+
+    socket.on("room:set_staff_pin", ({ roomCode, staffPin }, ack) => {
+      if (!activeParticipantId) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const code = roomCode.toUpperCase();
+      const res = store.setStaffPin(code, activeParticipantId, staffPin);
+      if ("error" in res) {
+        ack({ ok: false, error: res.error });
+        return;
+      }
+
+      ack({ ok: true, data: { hasStaffPin: res.hasStaffPin } });
+      io.to(code).emit("room:settings_updated", {
+        playbackMode: res.state.room.playbackMode,
+        votingMode: res.state.room.votingMode,
+        settings: res.state.room.settings,
+        hasStaffPin: res.hasStaffPin,
+      });
+      const actor = res.state.participants.get(activeParticipantId)?.nickname ?? "Host";
+      emitActivity(
+        code,
+        res.hasStaffPin
+          ? `🔒 ${actor} enabled Venue Staff PIN lock`
+          : `🔓 ${actor} removed Venue Staff PIN lock`
+      );
+    });
+
+    socket.on("room:staff_auth", ({ roomCode, staffPin, desiredRole }, ack) => {
+      if (!activeParticipantId) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const code = roomCode.toUpperCase();
+      const res = store.authenticateStaff(code, activeParticipantId, staffPin, desiredRole);
+      if ("error" in res) {
+        ack({ ok: false, error: res.error });
+        return;
+      }
+
+      const finalRole = res.participant.role === "ADMIN" ? "ADMIN" : "CO_HOST";
+      ack({ ok: true, data: { role: finalRole } });
+      io.to(code).emit("room:participants", {
+        participants: [...res.state.participants.values()],
+      });
+      if (finalRole === "ADMIN") {
+        io.to(code).emit("room:host_status", {
+          hostConnected: true,
+          transferredToNickname: res.participant.nickname,
+        });
+        emitActivity(code, `🛡️ ${res.participant.nickname} verified Staff PIN and claimed Host`);
+      } else {
+        emitActivity(code, `🛡️ ${res.participant.nickname} verified Staff PIN as Co-Host`);
       }
     });
 

@@ -15,6 +15,7 @@ import type {
 export interface HydratedRoomData {
   room: Room;
   passcodeHash?: string;
+  staffPinHash?: string;
   participants: Array<{ participant: Participant; guestTokenHash: string }>;
   items: QueueItem[];
 }
@@ -96,6 +97,7 @@ export class PostgresPersistence {
       );
 
       ALTER TABLE rooms ADD COLUMN IF NOT EXISTS passcode_hash TEXT;
+      ALTER TABLE rooms ADD COLUMN IF NOT EXISTS staff_pin_hash TEXT;
 
       CREATE TABLE IF NOT EXISTS participants (
         id UUID PRIMARY KEY,
@@ -165,6 +167,7 @@ export class PostgresPersistence {
   private async hydrateRoomRow(r: Record<string, unknown>): Promise<HydratedRoomData> {
     const rawSettings = (r.settings ?? {}) as Partial<RoomSettings>;
     const passcodeHash = r.passcode_hash ? String(r.passcode_hash) : undefined;
+    const staffPinHash = r.staff_pin_hash ? String(r.staff_pin_hash) : undefined;
     const room: Room = {
       id: String(r.id),
       code: String(r.code),
@@ -185,8 +188,26 @@ export class PostgresPersistence {
         smoothFadeEnabled: rawSettings.smoothFadeEnabled ?? false,
         unlisted: rawSettings.unlisted ?? false,
         loopPlaylist: rawSettings.loopPlaylist ?? false,
+        approvalRequired: rawSettings.approvalRequired ?? false,
+        venueName: rawSettings.venueName,
+        venueLogoUrl: rawSettings.venueLogoUrl,
+        venueTagline: rawSettings.venueTagline,
+        venueWifiName: rawSettings.venueWifiName,
+        venueWifiPassword: rawSettings.venueWifiPassword,
+        venuePromoText: rawSettings.venuePromoText,
+        venueAccentColor: rawSettings.venueAccentColor,
+        venueTheme: rawSettings.venueTheme,
+        venueCustomHex: rawSettings.venueCustomHex,
+        venueMenuUrl: rawSettings.venueMenuUrl,
+        venueSocialHandle: rawSettings.venueSocialHandle,
+        venueReviewUrl: rawSettings.venueReviewUrl,
+        venuePromoSlides: rawSettings.venuePromoSlides,
+        venueInterstitialEnabled: rawSettings.venueInterstitialEnabled,
+        venueBannerText: rawSettings.venueBannerText,
+        venueBannerStyle: rawSettings.venueBannerStyle,
       },
       hasPasscode: Boolean(passcodeHash),
+      hasStaffPin: Boolean(staffPinHash),
       status: r.status as RoomStatus,
       createdAt: new Date(String(r.created_at)).toISOString(),
       endedAt: r.ended_at ? new Date(String(r.ended_at)).toISOString() : undefined,
@@ -233,22 +254,23 @@ export class PostgresPersistence {
       playedAt: q.played_at ? new Date(q.played_at).toISOString() : undefined,
     }));
 
-    return { room, passcodeHash, participants, items };
+    return { room, passcodeHash, staffPinHash, participants, items };
   }
 
-  saveRoom(room: Room, passcodeHash?: string): void {
+  saveRoom(room: Room, passcodeHash?: string, staffPinHash?: string): void {
     if (!this.pool || !this.enabled) return;
     const pool = this.pool;
     this.enqueueRoomWrite(room.id, "saveRoom", () =>
       pool.query(
-        `INSERT INTO rooms (id, code, name, host_participant_id, playback_mode, voting_mode, settings, passcode_hash, status, created_at, ended_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+        `INSERT INTO rooms (id, code, name, host_participant_id, playback_mode, voting_mode, settings, passcode_hash, staff_pin_hash, status, created_at, ended_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT (id) DO UPDATE SET
            name = EXCLUDED.name,
            host_participant_id = EXCLUDED.host_participant_id,
            playback_mode = EXCLUDED.playback_mode,
            voting_mode = EXCLUDED.voting_mode,
            settings = EXCLUDED.settings,
+           staff_pin_hash = EXCLUDED.staff_pin_hash,
            status = EXCLUDED.status,
            ended_at = EXCLUDED.ended_at`,
         [
@@ -260,6 +282,7 @@ export class PostgresPersistence {
           room.votingMode,
           JSON.stringify(room.settings),
           passcodeHash ?? null,
+          staffPinHash ?? null,
           room.status,
           room.createdAt,
           room.endedAt ?? null,

@@ -104,7 +104,10 @@ export interface ClientToServerEvents {
     payload: JoinRoomPayload,
     ack: (res: ActionAck<{ snapshot: RoomSnapshot; guestToken: string }>) => void
   ) => void;
-  "queue:add": (payload: AddSongPayload, ack: (res: ActionAck<{ item: QueueItem }>) => void) => void;
+  "queue:add": (
+    payload: AddSongPayload,
+    ack: (res: ActionAck<{ item: QueueItem; pendingApproval?: boolean }>) => void
+  ) => void;
   "queue:import_playlist": (
     payload: ImportPlaylistPayload,
     ack: (res: ActionAck<{ addedCount: number; skippedCount: number }>) => void
@@ -120,6 +123,22 @@ export interface ClientToServerEvents {
   "queue:requeue_history": (
     payload: { roomCode: string },
     ack: (res: ActionAck<{ addedCount: number; skippedCount: number }>) => void
+  ) => void;
+  "queue:approve": (
+    payload: { roomCode: string; queueItemId: string },
+    ack: (res: ActionAck) => void
+  ) => void;
+  "queue:reject": (
+    payload: { roomCode: string; queueItemId: string },
+    ack: (res: ActionAck) => void
+  ) => void;
+  "room:set_staff_pin": (
+    payload: { roomCode: string; staffPin: string },
+    ack: (res: ActionAck<{ hasStaffPin: boolean }>) => void
+  ) => void;
+  "room:staff_auth": (
+    payload: { roomCode: string; staffPin: string; desiredRole: "ADMIN" | "CO_HOST" },
+    ack: (res: ActionAck<{ role: "ADMIN" | "CO_HOST" }>) => void
   ) => void;
   "chat:send": (payload: ChatSendPayload, ack: (res: ActionAck) => void) => void;
   "playback:control": (payload: PlaybackControlPayload, ack: (res: ActionAck) => void) => void;
@@ -142,8 +161,13 @@ export interface ServerToClientEvents {
     playbackMode: PlaybackMode;
     votingMode: VotingMode;
     settings: RoomSettings;
+    hasStaffPin?: boolean;
   }) => void;
-  "queue:updated": (payload: { queue: QueueItem[]; history?: QueueItem[] }) => void;
+  "queue:updated": (payload: {
+    queue: QueueItem[];
+    pendingQueue?: QueueItem[];
+    history?: QueueItem[];
+  }) => void;
   "playback:updated": (payload: { playback: PlaybackState; serverNowMs: number }) => void;
   "skip:updated": (payload: { skipState: SkipVoteState }) => void;
   "reaction:received": (payload: { emoji: string; nickname: string; id: string }) => void;
