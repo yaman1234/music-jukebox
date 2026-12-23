@@ -106,6 +106,13 @@ export default function RoomPage() {
   const [unreadChat, setUnreadChat] = useState(0);
   const [chatInput, setChatInput] = useState("");
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const queueListRef = useRef<HTMLUListElement | null>(null);
+  const queueScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [queueScrollNav, setQueueScrollNav] = useState({
+    visible: false,
+    canUp: false,
+    canDown: false,
+  });
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -390,6 +397,33 @@ export default function RoomPage() {
   function handlePin(queueItemId: string) {
     socketRef.current?.emit("queue:pin", { roomCode, queueItemId }, (res) => {
       if (!res.ok && res.error) setStatusError(res.error);
+    });
+  }
+
+  function handleQueueScroll() {
+    const el = queueListRef.current;
+    if (!el) return;
+    const isScrollable = el.scrollHeight > el.clientHeight + 24;
+    if (!isScrollable) {
+      setQueueScrollNav({ visible: false, canUp: false, canDown: false });
+      return;
+    }
+    const canUp = el.scrollTop > 24;
+    const canDown = el.scrollTop + el.clientHeight < el.scrollHeight - 24;
+    setQueueScrollNav({ visible: canUp || canDown, canUp, canDown });
+
+    if (queueScrollTimerRef.current) clearTimeout(queueScrollTimerRef.current);
+    queueScrollTimerRef.current = setTimeout(() => {
+      setQueueScrollNav((prev) => ({ ...prev, visible: false }));
+    }, 1600);
+  }
+
+  function scrollQueueTo(position: "top" | "bottom") {
+    const el = queueListRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: position === "top" ? 0 : el.scrollHeight,
+      behavior: "smooth",
     });
   }
 
@@ -1993,7 +2027,12 @@ export default function RoomPage() {
                   </button>
                 </div>
               ) : (
-                <ul className="max-h-[calc(100vh-235px)] min-h-[260px] space-y-2 overflow-y-auto pr-1">
+                <div className="relative">
+                  <ul
+                    ref={queueListRef}
+                    onScroll={handleQueueScroll}
+                    className="max-h-[calc(100vh-235px)] min-h-[260px] space-y-2 overflow-y-auto pr-1"
+                  >
                   {snapshot.queue.map((item, idx) => {
                     const myVote = item.votesByParticipant[snapshot.self.id] ?? 0;
                     return (
@@ -2159,7 +2198,36 @@ export default function RoomPage() {
                       </li>
                     );
                   })}
-                </ul>
+                  </ul>
+
+                  {/* Floating Queue Scroll-to-Top / Scroll-to-Bottom Controls */}
+                  {queueScrollNav.visible && (
+                    <div className="pointer-events-none absolute bottom-3 right-3 z-20 flex flex-col gap-1.5">
+                      {queueScrollNav.canUp && (
+                        <button
+                          type="button"
+                          onClick={() => scrollQueueTo("top")}
+                          className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full border border-zinc-700 bg-zinc-900/95 text-zinc-200 shadow-lg backdrop-blur-md transition hover:border-violet-500 hover:bg-violet-600 hover:text-white"
+                          title="Scroll queue to top"
+                          aria-label="Scroll queue to top"
+                        >
+                          <ArrowUp className="h-4 w-4" />
+                        </button>
+                      )}
+                      {queueScrollNav.canDown && (
+                        <button
+                          type="button"
+                          onClick={() => scrollQueueTo("bottom")}
+                          className="pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full border border-zinc-700 bg-zinc-900/95 text-zinc-200 shadow-lg backdrop-blur-md transition hover:border-violet-500 hover:bg-violet-600 hover:text-white"
+                          title="Scroll queue to bottom"
+                          aria-label="Scroll queue to bottom"
+                        >
+                          <ArrowDown className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
             </section>
           )}
