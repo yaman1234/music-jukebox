@@ -98,6 +98,14 @@ export class RoomStore {
     const participantIdToTokenHash = new Map<string, string>();
 
     for (const { participant, guestTokenHash } of entry.participants) {
+      // Normalize stale DB state so at most ONE participant (room.hostParticipantId) is ADMIN
+      if (participant.role === "ADMIN" && participant.id !== entry.room.hostParticipantId) {
+        participant.role = "CO_HOST";
+        this.db?.saveParticipant(participant, guestTokenHash);
+      } else if (participant.id === entry.room.hostParticipantId && participant.role !== "ADMIN") {
+        participant.role = "ADMIN";
+        this.db?.saveParticipant(participant, guestTokenHash);
+      }
       participants.set(participant.id, participant);
       guestTokenToParticipantId.set(guestTokenHash, participant.id);
       participantIdToTokenHash.set(participant.id, guestTokenHash);
@@ -282,11 +290,13 @@ export class RoomStore {
     const cleanNick = nickname.trim().slice(0, 32);
 
     const promoteToHost = (participant: Participant, tokenHash: string) => {
-      const currentHost = state.participants.get(state.room.hostParticipantId);
-      if (currentHost && currentHost.id !== participant.id) {
-        currentHost.role = "CO_HOST";
-        const oldHash = state.participantIdToTokenHash.get(currentHost.id);
-        if (oldHash) this.db?.saveParticipant(currentHost, oldHash);
+      // Guarantee at most one ADMIN in the room
+      for (const p of state.participants.values()) {
+        if (p.id !== participant.id && p.role === "ADMIN") {
+          p.role = "CO_HOST";
+          const oldHash = state.participantIdToTokenHash.get(p.id);
+          if (oldHash) this.db?.saveParticipant(p, oldHash);
+        }
       }
       participant.role = "ADMIN";
       state.room.hostParticipantId = participant.id;
@@ -1263,6 +1273,20 @@ export class RoomStore {
       const targetHash = state.participantIdToTokenHash.get(target.id);
       if (targetHash) this.db?.saveParticipant(target, targetHash);
     } else if (action === "transfer_host") {
+      if (!target.isConnected) {
+        return { error: "Cannot transfer Host to an offline participant" };
+      }
+      if (target.nickname === "TV Display") {
+        return { error: "Cannot transfer Host to TV Display" };
+      }
+      // Guarantee at most one ADMIN in the room
+      for (const p of state.participants.values()) {
+        if (p.id !== target.id && p.role === "ADMIN") {
+          p.role = "CO_HOST";
+          const pHash = state.participantIdToTokenHash.get(p.id);
+          if (pHash) this.db?.saveParticipant(p, pHash);
+        }
+      }
       actor.role = "CO_HOST";
       target.role = "ADMIN";
       state.room.hostParticipantId = target.id;
@@ -1328,10 +1352,12 @@ export class RoomStore {
     const candidate = pool.find((p) => p.role === "CO_HOST") ?? pool[0];
     if (!candidate) return null;
 
-    if (currentHost) {
-      currentHost.role = "CO_HOST";
-      const oldHash = state.participantIdToTokenHash.get(currentHost.id);
-      if (oldHash) this.db?.saveParticipant(currentHost, oldHash);
+    for (const p of state.participants.values()) {
+      if (p.id !== candidate.id && p.role === "ADMIN") {
+        p.role = "CO_HOST";
+        const oldHash = state.participantIdToTokenHash.get(p.id);
+        if (oldHash) this.db?.saveParticipant(p, oldHash);
+      }
     }
 
     candidate.role = "ADMIN";

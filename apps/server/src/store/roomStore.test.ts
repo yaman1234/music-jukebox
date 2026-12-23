@@ -446,4 +446,58 @@ describe("RoomStore core logic", () => {
     expect(advanced.some((a) => a.code === room.code)).toBe(true);
     expect(store.getRoom(room.code)?.playback.nowPlaying?.id).toBe(s3.item.id);
   });
+
+  it("enforces single Host invariant, blocks transfer to offline/TV Display, and clears reclaim on manual transfer", () => {
+    const { room, host, hostToken } = store.createRoom("Host Invariants", "OriginalHost");
+    store.joinRoom(room.code, "OriginalHost", hostToken);
+
+    const tvJoin = store.joinRoom(room.code, "TV Display");
+    const bobJoin = store.joinRoom(room.code, "Bob");
+    if ("error" in tvJoin || "error" in bobJoin) throw new Error("Join failed");
+
+    // Cannot manually transfer Host to TV Display
+    expect("error" in store.setParticipantRole(room.code, host.id, tvJoin.participant.id, "transfer_host")).toBe(true);
+
+    // Cannot manually transfer Host to an offline participant
+    store.setDisconnected(room.code, bobJoin.participant.id);
+    expect("error" in store.setParticipantRole(room.code, host.id, bobJoin.participant.id, "transfer_host")).toBe(true);
+
+    // When Host leaves and ONLY TV Display is connected, TV Display is NOT promoted
+    const hostDiscOnlyTv = store.setDisconnected(room.code, host.id);
+    expect(hostDiscOnlyTv?.transferredTo).toBeUndefined();
+    expect(store.getRoom(room.code)?.room.hostParticipantId).toBe(host.id);
+
+    // Bob rejoins -> auto-claims Host because real Host is offline
+    const bobRejoin = store.joinRoom(room.code, "Bob", bobJoin.guestToken);
+    expect("error" in bobRejoin).toBe(false);
+    if (!("error" in bobRejoin)) {
+      expect(bobRejoin.autoClaimedHost).toBe(true);
+      expect(bobRejoin.participant.role).toBe("ADMIN");
+    }
+
+    // OriginalHost rejoins within 15m -> reclaims Host
+    const origRejoin = store.joinRoom(room.code, "OriginalHost", hostToken);
+    expect("error" in origRejoin).toBe(false);
+    if (!("error" in origRejoin)) {
+      expect(origRejoin.reclaimedHost).toBe(true);
+      expect(origRejoin.participant.role).toBe("ADMIN");
+    }
+
+    // Manual transfer from OriginalHost -> Bob succeeds, enforces single ADMIN, and clears reclaim window
+    const manual = store.setParticipantRole(room.code, host.id, bobJoin.participant.id, "transfer_host");
+    expect("error" in manual).toBe(false);
+    const admins = [...store.getRoom(room.code)!.participants.values()].filter((p) => p.role === "ADMIN");
+    expect(admins).toHaveLength(1);
+    expect(admins[0].id).toBe(bobJoin.participant.id);
+
+    // OriginalHost disconnects & rejoins -> does NOT reclaim Host because manual transfer was intentional
+    store.setDisconnected(room.code, host.id);
+    const afterManualRejoin = store.joinRoom(room.code, "OriginalHost", hostToken);
+    expect("error" in afterManualRejoin).toBe(false);
+    if (!("error" in afterManualRejoin)) {
+      expect(afterManualRejoin.reclaimedHost).toBeFalsy();
+      expect(afterManualRejoin.participant.role).toBe("CO_HOST");
+      expect(store.getRoom(room.code)?.room.hostParticipantId).toBe(bobJoin.participant.id);
+    }
+  });
 });

@@ -211,4 +211,121 @@ describe("VibeQueue REST + Socket.IO integration", () => {
       guest2Socket.disconnect();
     }
   });
+
+  it("handles multi-tab host disconnect, immediate host transfer, 15m reclaim, and manual transfer over Socket.IO", async () => {
+    const createRes = await fetch(`${baseUrl}/api/rooms`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roomName: "Host Transfer Party", hostNickname: "HostDJ" }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      room: { code: string };
+      hostToken: string;
+    };
+    const roomCode = created.room.code;
+
+    const [hostTab1, hostTab2, aliceSocket] = await Promise.all([
+      connectClient(baseUrl),
+      connectClient(baseUrl),
+      connectClient(baseUrl),
+    ]);
+    let hostRejoinSocket: ClientSocket | null = null;
+
+    try {
+      // Host opens 2 tabs with the same token, Alice joins as Guest
+      const [h1, h2, aJoin] = await Promise.all([
+        new Promise<{ ok: boolean }>((resolve) =>
+          hostTab1.emit("room:join", { roomCode, nickname: "HostDJ", guestToken: created.hostToken }, resolve)
+        ),
+        new Promise<{ ok: boolean }>((resolve) =>
+          hostTab2.emit("room:join", { roomCode, nickname: "HostDJ", guestToken: created.hostToken }, resolve)
+        ),
+        new Promise<{ ok: boolean; data?: { snapshot: { self: { id: string } } } }>((resolve) =>
+          aliceSocket.emit("room:join", { roomCode, nickname: "Alice" }, resolve)
+        ),
+      ]);
+      expect(h1.ok && h2.ok && aJoin.ok).toBe(true);
+      const aliceId = aJoin.data!.snapshot.self.id;
+
+      // Closing Host Tab 2 must NOT disconnect Host or transfer Host while Tab 1 is still open
+      let unexpectedTransfer = false;
+      const transferWatcher = () => {
+        unexpectedTransfer = true;
+      };
+      aliceSocket.on("room:host_status", transferWatcher);
+      hostTab2.disconnect();
+      await new Promise((r) => setTimeout(r, 80));
+      aliceSocket.off("room:host_status", transferWatcher);
+      expect(unexpectedTransfer).toBe(false);
+
+      // Closing Host Tab 1 (last socket) immediately transfers Host to Alice
+      const autoTransferPromise = waitForEvent(
+        aliceSocket,
+        "room:host_status",
+        (p) => p.hostConnected && p.transferredToNickname === "Alice"
+      );
+      const participantsAfterAuto = waitForEvent(
+        aliceSocket,
+        "room:participants",
+        (p) => p.participants.some((u) => u.id === aliceId && u.role === "ADMIN")
+      );
+      hostTab1.disconnect();
+      const [autoStatus, autoParticipants] = await Promise.all([
+        autoTransferPromise,
+        participantsAfterAuto,
+      ]);
+      expect(autoStatus.hostConnected).toBe(true);
+      expect(autoParticipants.participants.filter((u) => u.role === "ADMIN")).toHaveLength(1);
+
+      // Original Host reconnects within 15 minutes -> automatically reclaims Host
+      hostRejoinSocket = await connectClient(baseUrl);
+      const reclaimPromise = waitForEvent(
+        aliceSocket,
+        "room:host_status",
+        (p) => p.hostConnected && p.transferredToNickname === "HostDJ"
+      );
+      const rejoinAck = await new Promise<{ ok: boolean }>((resolve) =>
+        hostRejoinSocket!.emit(
+          "room:join",
+          { roomCode, nickname: "HostDJ", guestToken: created.hostToken },
+          resolve
+        )
+      );
+      expect(rejoinAck.ok).toBe(true);
+      const reclaimStatus = await reclaimPromise;
+      expect(reclaimStatus.transferredToNickname).toBe("HostDJ");
+
+      // Original Host manually transfers Host to Alice -> broadcasts room:host_status & keeps single ADMIN
+      const manualStatusPromise = waitForEvent(
+        aliceSocket,
+        "room:host_status",
+        (p) => p.hostConnected && p.transferredToNickname === "Alice"
+      );
+      const manualParticipantsPromise = waitForEvent(
+        aliceSocket,
+        "room:participants",
+        (p) => p.participants.some((u) => u.id === aliceId && u.role === "ADMIN")
+      );
+      const manualAck = await new Promise<{ ok: boolean }>((resolve) =>
+        hostRejoinSocket!.emit(
+          "participant:set_role",
+          { roomCode, targetParticipantId: aliceId, action: "transfer_host" },
+          resolve
+        )
+      );
+      expect(manualAck.ok).toBe(true);
+      const [manualStatus, manualParticipants] = await Promise.all([
+        manualStatusPromise,
+        manualParticipantsPromise,
+      ]);
+      expect(manualStatus.hostConnected).toBe(true);
+      expect(manualParticipants.participants.filter((u) => u.role === "ADMIN")).toHaveLength(1);
+    } finally {
+      hostTab1.disconnect();
+      hostTab2.disconnect();
+      hostRejoinSocket?.disconnect();
+      aliceSocket.disconnect();
+    }
+  });
 });

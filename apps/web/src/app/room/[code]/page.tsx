@@ -156,10 +156,10 @@ export default function RoomPage() {
               role: res.data.snapshot.self.role === "ADMIN" ? "ADMIN" : "GUEST",
             });
             setServerTimeOffsetMs(res.data.snapshot.serverNowMs - Date.now());
-            const host = res.data.snapshot.participants.find(
-              (p) => p.id === res.data!.snapshot.room.hostParticipantId
+            const anyHostOnline = res.data.snapshot.participants.some(
+              (p) => p.role === "ADMIN" && p.isConnected
             );
-            setHostConnected(host ? host.isConnected : true);
+            setHostConnected(anyHostOnline);
             setSnapshot(res.data.snapshot);
             setNeedsNickname(false);
             setNeedsPasscode(false);
@@ -190,10 +190,10 @@ export default function RoomPage() {
         setSnapshot((prev) => {
           if (!prev) return prev;
           const updatedSelf = participants.find((p) => p.id === prev.self.id) ?? prev.self;
-          const currentHost = participants.find((p) => p.role === "ADMIN");
-          if (currentHost) {
-            setHostConnected(currentHost.isConnected);
-          }
+          const currentHost =
+            participants.find((p) => p.role === "ADMIN" && p.isConnected) ??
+            participants.find((p) => p.role === "ADMIN");
+          setHostConnected(Boolean(currentHost?.isConnected));
           return {
             ...prev,
             participants,

@@ -184,7 +184,28 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       });
   };
 
-  const participantSockets = new Map<string, string>();
+  // Track ALL active socket IDs per participant so multi-tab / refresh / reconnect never falsely marks a user offline
+  const participantSockets = new Map<string, Set<string>>();
+
+  const addParticipantSocket = (participantId: string, socketId: string) => {
+    let set = participantSockets.get(participantId);
+    if (!set) {
+      set = new Set();
+      participantSockets.set(participantId, set);
+    }
+    set.add(socketId);
+  };
+
+  const removeParticipantSocket = (participantId: string, socketId: string): number => {
+    const set = participantSockets.get(participantId);
+    if (!set) return 0;
+    set.delete(socketId);
+    if (set.size === 0) {
+      participantSockets.delete(participantId);
+      return 0;
+    }
+    return set.size;
+  };
 
   io.on("connection", (socket) => {
     let activeRoomCode: string | null = null;
@@ -201,7 +222,7 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
 
       activeRoomCode = code;
       activeParticipantId = res.participant.id;
-      participantSockets.set(res.participant.id, socket.id);
+      addParticipantSocket(res.participant.id, socket.id);
       socket.join(code);
 
       const snapshot = store.getSnapshot(res.state, res.participant);
@@ -605,6 +626,10 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       } else if (action === "demote_guest") {
         emitActivity(code, `🛡️ ${actorName} removed ${targetName} as Co-Host`);
       } else if (action === "transfer_host") {
+        io.to(code).emit("room:host_status", {
+          hostConnected: true,
+          transferredToNickname: targetName,
+        });
         emitActivity(code, `👑 ${actorName} transferred Host role to ${targetName}`);
       }
     });
@@ -621,15 +646,17 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
         return;
       }
 
-      const targetSocketId = participantSockets.get(targetParticipantId);
-      if (targetSocketId) {
-        const targetSocket = io.sockets.sockets.get(targetSocketId);
-        if (targetSocket) {
-          targetSocket.emit("room:kicked", {
-            reason: "You have been removed from this room by the host.",
-          });
-          targetSocket.leave(code);
-          targetSocket.disconnect(true);
+      const targetSockets = participantSockets.get(targetParticipantId);
+      if (targetSockets) {
+        for (const sid of targetSockets) {
+          const targetSocket = io.sockets.sockets.get(sid);
+          if (targetSocket) {
+            targetSocket.emit("room:kicked", {
+              reason: "You have been removed from this room by the host.",
+            });
+            targetSocket.leave(code);
+            targetSocket.disconnect(true);
+          }
         }
         participantSockets.delete(targetParticipantId);
       }
@@ -675,12 +702,11 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
 
     socket.on("disconnect", () => {
       if (activeRoomCode && activeParticipantId) {
-        // Ignore stale socket disconnects when a newer socket (e.g., refresh/reconnect/2nd tab)
-        // has already taken over this participant's session
-        if (participantSockets.get(activeParticipantId) !== socket.id) {
+        // Only mark participant disconnected when their LAST active socket closes
+        const remainingSockets = removeParticipantSocket(activeParticipantId, socket.id);
+        if (remainingSockets > 0) {
           return;
         }
-        participantSockets.delete(activeParticipantId);
         const code = activeRoomCode;
         const result = store.setDisconnected(code, activeParticipantId);
         if (result) {
