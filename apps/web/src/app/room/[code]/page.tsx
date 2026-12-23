@@ -161,6 +161,7 @@ export default function RoomPage() {
               code: roomCode,
               name: res.data.snapshot.room.name,
               role: res.data.snapshot.self.role === "ADMIN" ? "ADMIN" : "GUEST",
+              isPersonal: Boolean(res.data.snapshot.room.settings.unlisted),
             });
             setServerTimeOffsetMs(res.data.snapshot.serverNowMs - Date.now());
             const anyHostOnline = res.data.snapshot.participants.some(
@@ -780,9 +781,19 @@ export default function RoomPage() {
               <ArrowLeft className="h-4 w-4" />
             </Link>
             <div className="min-w-0">
-              <h1 className="break-words text-lg font-bold leading-tight sm:text-2xl">
-                {snapshot.room.name}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="break-words text-lg font-bold leading-tight sm:text-2xl">
+                  {snapshot.room.name}
+                </h1>
+                {settings.unlisted && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/40"
+                    title="Unlisted personal playlist — hidden from public Active Rooms"
+                  >
+                    <Repeat className="h-3 w-3" /> Personal Playlist
+                  </span>
+                )}
+              </div>
               <p className="mt-0.5 text-[11px] text-zinc-400 sm:text-sm">
                 <span className="font-mono font-semibold text-violet-400">{roomCode}</span> ·{" "}
                 {snapshot.self.role === "ADMIN"

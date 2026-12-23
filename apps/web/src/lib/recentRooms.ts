@@ -2,6 +2,7 @@ export interface RecentRoomEntry {
   code: string;
   name: string;
   role: "ADMIN" | "GUEST";
+  isPersonal?: boolean;
   lastVisitedAt: string;
 }
 
@@ -36,6 +37,7 @@ export function saveRecentRoom(entry: Omit<RecentRoomEntry, "lastVisitedAt">): v
       code,
       name: entry.name || "Untitled Party",
       role: entry.role,
+      isPersonal: entry.isPersonal,
       lastVisitedAt: new Date().toISOString(),
     },
     ...current,

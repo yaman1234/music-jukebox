@@ -49,6 +49,7 @@ interface RoomMeta {
   status: "ACTIVE" | "ENDED";
   playedCount: number;
   queueLength: number;
+  isPersonal?: boolean;
 }
 
 interface GlobalStats {
@@ -281,7 +282,10 @@ export default function HomePage() {
             const res = await fetch(`${SERVER_URL}/api/rooms/${encodeURIComponent(entry.code)}`);
             if (!res.ok) return null;
             const data = (await res.json()) as {
-              room: { status: "ACTIVE" | "ENDED" };
+              room: {
+                status: "ACTIVE" | "ENDED";
+                settings?: { unlisted?: boolean; loopPlaylist?: boolean };
+              };
               playedCount?: number;
               queueLength?: number;
             };
@@ -291,6 +295,7 @@ export default function HomePage() {
                 status: data.room.status,
                 playedCount: data.playedCount ?? 0,
                 queueLength: data.queueLength ?? 0,
+                isPersonal: Boolean(data.room.settings?.unlisted),
               },
             ] as const;
           } catch {
@@ -351,7 +356,12 @@ export default function HomePage() {
       localStorage.setItem(`vq_token_${data.room.code}`, data.hostToken);
       localStorage.setItem(`vq_nick_${data.room.code}`, data.host.nickname);
       localStorage.setItem("vq_global_nick", data.host.nickname);
-      saveRecentRoom({ code: data.room.code, name: data.room.name, role: "ADMIN" });
+      saveRecentRoom({
+        code: data.room.code,
+        name: data.room.name,
+        role: "ADMIN",
+        isPersonal: roomType === "personal",
+      });
       setShowCreateModal(false);
       router.push(`/room/${data.room.code}`);
     } catch (err) {
@@ -433,10 +443,24 @@ export default function HomePage() {
     setRecentRooms(removeRecentRoom(code));
   }
 
-  const visibleRecentRooms = showAllRecentRooms ? recentRooms : recentRooms.slice(0, 3);
+  const personalRooms = recentRooms.filter(
+    (entry) => entry.isPersonal || roomMeta[entry.code]?.isPersonal
+  );
+  const nonPersonalRecentRooms = recentRooms.filter(
+    (entry) => !entry.isPersonal && !roomMeta[entry.code]?.isPersonal
+  );
+  const visibleRecentRooms = showAllRecentRooms
+    ? nonPersonalRecentRooms
+    : nonPersonalRecentRooms.slice(0, 3);
   const activeCommunityList = songsTab === "recent" ? recentSongs : favoriteSongs;
   const visibleRecentSongs = showAllCommunityTracks ? recentSongs : recentSongs.slice(0, 4);
   const visibleFavoriteSongs = showAllCommunityTracks ? favoriteSongs : favoriteSongs.slice(0, 4);
+
+  function openCreateModal(mode: "party" | "personal") {
+    setRoomType(mode);
+    setCreateError(null);
+    setShowCreateModal(true);
+  }
 
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-100">
@@ -474,10 +498,7 @@ export default function HomePage() {
               </a>
               <button
                 type="button"
-                onClick={() => {
-                  setCreateError(null);
-                  setShowCreateModal(true);
-                }}
+                onClick={() => openCreateModal("party")}
                 className="inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg shadow-violet-600/25 transition hover:bg-violet-500"
               >
                 <Plus className="h-3.5 w-3.5" /> Create Room
@@ -505,10 +526,7 @@ export default function HomePage() {
             <div className="flex flex-col gap-2.5 rounded-2xl border border-zinc-800/90 bg-zinc-950/80 p-2.5 shadow-2xl backdrop-blur-md sm:flex-row sm:items-center">
               <button
                 type="button"
-                onClick={() => {
-                  setCreateError(null);
-                  setShowCreateModal(true);
-                }}
+                onClick={() => openCreateModal("party")}
                 className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white shadow-md shadow-violet-600/25 transition hover:bg-violet-500"
               >
                 <Radio className="h-4 w-4" />
@@ -691,6 +709,97 @@ export default function HomePage() {
           )}
         </section>
 
+        {/* Dedicated Personal Playlists Section */}
+        <section
+          id="personal-playlists"
+          className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-zinc-900/80 to-zinc-900/70 p-4 sm:p-5"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
+                <Repeat className="h-4 w-4" />
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-bold text-white sm:text-base">
+                    Personal Playlists
+                  </h2>
+                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300 ring-1 ring-emerald-500/30">
+                    No Login Needed
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-300">
+                  Create your own unlisted playlist with a memorable custom code (e.g.{" "}
+                  <span className="font-mono text-emerald-300">ROBO-CHILL</span>). It stays hidden
+                  from public rooms, loops your songs endlessly, and reopens on any device—or share
+                  the link with friends anytime.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => openCreateModal("personal")}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-emerald-600/20 transition hover:bg-emerald-500"
+            >
+              <Plus className="h-3.5 w-3.5" /> Create Personal Playlist
+            </button>
+          </div>
+
+          {personalRooms.length > 0 && (
+            <div className="mt-4 border-t border-emerald-500/20 pt-3.5">
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90">
+                Your Saved Personal Playlists ({personalRooms.length})
+              </p>
+              <ul className="grid gap-2.5 sm:grid-cols-2">
+                {personalRooms.map((entry) => {
+                  const meta = roomMeta[entry.code];
+                  const isActive = meta ? meta.status === "ACTIVE" : true;
+                  return (
+                    <li
+                      key={entry.code}
+                      className="flex items-center justify-between gap-2.5 rounded-xl border border-emerald-500/25 bg-zinc-950/75 p-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-sm font-semibold text-zinc-100">
+                            {entry.name}
+                          </p>
+                          <span className="font-mono text-[11px] text-emerald-400">
+                            {entry.code}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-zinc-400">
+                          Personal · Endless Loop
+                          {meta ? ` · ${meta.playedCount + meta.queueLength} tracks` : ""}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {isActive && (
+                          <Link
+                            href={`/room/${entry.code}`}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                          >
+                            Open
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveRecent(entry.code)}
+                          className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                          title="Remove from saved list"
+                          aria-label={`Remove ${entry.name}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </section>
+
         {/* iOS & Mobile Background Playback Tip */}
         <section className="flex flex-col gap-3 rounded-2xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-zinc-900/80 to-violet-500/10 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
           <div className="flex items-start gap-3">
@@ -724,21 +833,21 @@ export default function HomePage() {
           </a>
         </section>
 
-        {/* Recent Parties (Only shown if user has visited rooms) */}
-        {recentRooms.length > 0 && (
+        {/* Recent Parties (Only shown if user has visited public party rooms) */}
+        {nonPersonalRecentRooms.length > 0 && (
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 <History className="h-4 w-4 text-violet-400" />
-                <span>Your Recent Parties ({recentRooms.length})</span>
+                <span>Your Recent Parties ({nonPersonalRecentRooms.length})</span>
               </div>
-              {recentRooms.length > 3 && (
+              {nonPersonalRecentRooms.length > 3 && (
                 <button
                   type="button"
                   onClick={() => setShowAllRecentRooms((v) => !v)}
                   className="text-xs font-medium text-violet-400 hover:text-violet-300"
                 >
-                  {showAllRecentRooms ? "Show less" : `View all (${recentRooms.length})`}
+                  {showAllRecentRooms ? "Show less" : `View all (${nonPersonalRecentRooms.length})`}
                 </button>
               )}
             </div>
