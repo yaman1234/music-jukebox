@@ -15,6 +15,8 @@ export interface RoomSettings {
   keepActive: boolean;
   keepPlayingWhenEmpty: boolean;
   smoothFadeEnabled: boolean;
+  unlisted?: boolean;
+  loopPlaylist?: boolean;
 }
 
 export interface Room {

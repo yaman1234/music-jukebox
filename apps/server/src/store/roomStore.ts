@@ -68,6 +68,8 @@ const DEFAULT_SETTINGS: RoomSettings = {
   keepActive: false,
   keepPlayingWhenEmpty: false,
   smoothFadeEnabled: false,
+  unlisted: false,
+  loopPlaylist: false,
 };
 
 function generateRoomCode(): string {
@@ -164,11 +166,32 @@ export class RoomStore {
   createRoom(
     roomName: string,
     hostNickname: string,
-    options?: { passcode?: string; moodPresetId?: string }
+    options?: {
+      passcode?: string;
+      moodPresetId?: string;
+      customCode?: string;
+      isPersonal?: boolean;
+    }
   ): { room: Room; host: Participant; hostToken: string } {
-    let code = generateRoomCode();
-    while (this.rooms.has(code)) {
+    let code: string;
+    const rawCustom = options?.customCode?.trim();
+    if (rawCustom) {
+      const normalized = rawCustom
+        .toUpperCase()
+        .replace(/[^A-Z0-9-]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      if (normalized.length < 3 || normalized.length > 20) {
+        throw new Error("Custom room code must be 3 to 20 letters, numbers, or hyphens");
+      }
+      if (this.rooms.has(normalized)) {
+        throw new Error(`Room code "${normalized}" is already taken — try another code`);
+      }
+      code = normalized;
+    } else {
       code = generateRoomCode();
+      while (this.rooms.has(code)) {
+        code = generateRoomCode();
+      }
     }
 
     const roomId = crypto.randomUUID();
@@ -178,15 +201,21 @@ export class RoomStore {
     const cleanPasscode = options?.passcode?.trim();
     const passcodeHash = cleanPasscode ? hashToken(cleanPasscode) : undefined;
     const now = new Date().toISOString();
+    const isPersonal = Boolean(options?.isPersonal);
 
     const room: Room = {
       id: roomId,
       code,
-      name: roomName.trim().slice(0, 80) || "Untitled Party",
+      name: roomName.trim().slice(0, 80) || (isPersonal ? "My Playlist" : "Untitled Party"),
       hostParticipantId: hostId,
       playbackMode: "HOST_ONLY",
       votingMode: "CLASSIC",
-      settings: { ...DEFAULT_SETTINGS },
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...(isPersonal
+          ? { unlisted: true, loopPlaylist: true, autoDjEnabled: false }
+          : {}),
+      },
       hasPasscode: Boolean(passcodeHash),
       status: "ACTIVE",
       createdAt: now,
@@ -953,7 +982,52 @@ export class RoomStore {
     }
 
     state.skipVotes.clear();
-    const next = state.queue.shift() ?? null;
+    let next = state.queue.shift() ?? null;
+
+    // Loop Playlist: when Up Next is empty and loopPlaylist is enabled,
+    // re-queue all unique non-removed played songs from history and keep playing seamlessly
+    if (!next && state.room.settings.loopPlaylist && state.history.length > 0) {
+      const latestStatusByVideo = new Map<string, QueueItem["status"]>();
+      for (const h of state.history) {
+        latestStatusByVideo.set(h.youtubeVideoId, h.status);
+      }
+      const seenLoopIds = new Set<string>();
+      const loopCandidates: QueueItem[] = [];
+      for (const h of state.history) {
+        if (h.status !== "PLAYED") continue;
+        if (latestStatusByVideo.get(h.youtubeVideoId) === "REMOVED") continue;
+        if (seenLoopIds.has(h.youtubeVideoId)) continue;
+        seenLoopIds.add(h.youtubeVideoId);
+        loopCandidates.push(h);
+      }
+
+      if (loopCandidates.length > 0) {
+        const baseTime = Date.now();
+        const rebuilt: QueueItem[] = loopCandidates.map((src, idx) => ({
+          id: crypto.randomUUID(),
+          roomId: state.room.id,
+          youtubeVideoId: src.youtubeVideoId,
+          title: src.title,
+          channelName: src.channelName,
+          thumbnailUrl: src.thumbnailUrl,
+          durationSec: src.durationSec,
+          skipSegments: src.skipSegments ?? [],
+          addedByParticipantId: src.addedByParticipantId,
+          addedByNickname: src.addedByNickname,
+          dedication: src.dedication,
+          isAutoDj: src.isAutoDj,
+          status: "QUEUED",
+          netVotes: 0,
+          votesByParticipant: {},
+          addedAt: new Date(baseTime + idx).toISOString(),
+        }));
+        next = rebuilt.shift() ?? null;
+        for (const qItem of rebuilt) {
+          state.queue.push(qItem);
+          this.db?.saveQueueItem(qItem);
+        }
+      }
+    }
 
     if (next) {
       next.status = "PLAYING";
@@ -978,6 +1052,7 @@ export class RoomStore {
     const needsAutoDj =
       state.room.status === "ACTIVE" &&
       state.room.settings.autoDjEnabled &&
+      !state.room.settings.loopPlaylist &&
       state.queue.length === 0 &&
       !state.autoDjInFlight;
 
@@ -1570,6 +1645,7 @@ export class RoomStore {
     const now = Date.now();
     for (const state of this.rooms.values()) {
       if (state.room.status !== "ACTIVE") continue;
+      if (state.room.settings.unlisted) continue;
       const onlineCount = [...state.participants.values()].filter((p) => p.isConnected).length;
       const isFresh = now - new Date(state.room.createdAt).getTime() < NEW_ROOM_VISIBILITY_GRACE_MS;
       if (onlineCount === 0 && !isFresh && !state.room.settings.keepActive) continue;

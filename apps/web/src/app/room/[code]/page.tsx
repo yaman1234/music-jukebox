@@ -33,6 +33,7 @@ import {
   Power,
   QrCode,
   Radio,
+  Repeat,
   RotateCcw,
   Scissors,
   Send,
@@ -798,6 +799,16 @@ export default function RoomPage() {
                     · <KeyRound className="h-3 w-3" /> Private
                   </span>
                 )}
+                {settings.unlisted && (
+                  <span className="ml-1 inline-flex items-center gap-0.5 text-[11px] text-zinc-400 sm:text-xs">
+                    · <EyeOff className="h-3 w-3" /> Unlisted
+                  </span>
+                )}
+                {settings.loopPlaylist && (
+                  <span className="ml-1 inline-flex items-center gap-0.5 text-[11px] text-emerald-400 sm:text-xs">
+                    · <Repeat className="h-3 w-3" /> Loop
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -1180,6 +1191,58 @@ export default function RoomPage() {
               }`}
             >
               {settings.smoothFadeEnabled ? "Enabled" : "Disabled"}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <Repeat className="h-3.5 w-3.5 text-emerald-400" /> Loop Playlist
+              </p>
+              <p className="text-xs text-zinc-500">
+                Automatically loop through this room&apos;s played songs when Up Next finishes (great for Personal Playlists).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateSettings({
+                  settings: { loopPlaylist: !settings.loopPlaylist },
+                })
+              }
+              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                settings.loopPlaylist
+                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                  : "bg-zinc-800 text-zinc-400"
+              }`}
+            >
+              {settings.loopPlaylist ? "Yes" : "No"}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-zinc-800/80 pt-3">
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <EyeOff className="h-3.5 w-3.5 text-zinc-400" /> Unlisted Room
+              </p>
+              <p className="text-xs text-zinc-500">
+                Hide this room from the public Active Rooms list on the Home screen (still joinable by link or code).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateSettings({
+                  settings: { unlisted: !settings.unlisted },
+                })
+              }
+              className={`rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                settings.unlisted
+                  ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-500/40"
+                  : "bg-zinc-800 text-zinc-400"
+              }`}
+            >
+              {settings.unlisted ? "Yes" : "No"}
             </button>
           </div>
 

@@ -500,4 +500,44 @@ describe("RoomStore core logic", () => {
       expect(store.getRoom(room.code)?.room.hostParticipantId).toBe(bobJoin.participant.id);
     }
   });
+
+  it("supports Personal Playlist rooms with custom codes, unlisted privacy, and endless loop (excluding removed tracks)", async () => {
+    const { room, host, hostToken } = store.createRoom("Late Night Chill", "Robo", {
+      customCode: "robo-chill",
+      isPersonal: true,
+    });
+    expect(room.code).toBe("ROBO-CHILL");
+    expect(room.settings.unlisted).toBe(true);
+    expect(room.settings.loopPlaylist).toBe(true);
+    expect(room.settings.autoDjEnabled).toBe(false);
+
+    // Duplicate custom code is rejected
+    expect(() =>
+      store.createRoom("Another Room", "Someone", { customCode: "ROBO-CHILL" })
+    ).toThrow(/already taken/i);
+
+    store.joinRoom(room.code, "Robo", hostToken);
+    // Unlisted personal room is hidden from public Active Rooms list
+    expect(store.listActiveRooms().some((r) => r.code === "ROBO-CHILL")).toBe(false);
+
+    // Add 3 tracks: SONG1 plays, SONG2 & SONG3 queued; remove SONG2 so only SONG1 & SONG3 should loop
+    await store.addSong(room.code, host.id, "SONG0000001");
+    const s2 = await store.addSong(room.code, host.id, "SONG0000002");
+    await store.addSong(room.code, host.id, "SONG0000003");
+    if ("error" in s2) throw new Error(s2.error);
+    store.removeSong(room.code, host.id, s2.item.id);
+
+    // Finish SONG1 -> SONG3 plays
+    store.advanceToNext(room.code, "PLAYED");
+    expect(store.getRoom(room.code)?.playback.nowPlaying?.youtubeVideoId).toBe("SONG0000003");
+
+    // Finish SONG3 (queue now empty) -> loopPlaylist re-queues SONG1 & SONG3 (NOT removed SONG2)
+    const looped = store.advanceToNext(room.code, "PLAYED");
+    expect("error" in looped).toBe(false);
+    if (!("error" in looped)) {
+      expect(looped.needsAutoDj).toBe(false);
+      expect(looped.state.playback.nowPlaying?.youtubeVideoId).toBe("SONG0000001");
+      expect(looped.state.queue.map((q) => q.youtubeVideoId)).toEqual(["SONG0000003"]);
+    }
+  });
 });

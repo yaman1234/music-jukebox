@@ -84,14 +84,55 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
   });
 
   app.post<{
-    Body: { roomName?: string; hostNickname?: string; passcode?: string; moodPresetId?: string };
+    Body: {
+      roomName?: string;
+      hostNickname?: string;
+      passcode?: string;
+      moodPresetId?: string;
+      customCode?: string;
+      isPersonal?: boolean;
+    };
   }>("/api/rooms", async (req, reply) => {
-    const { roomName = "Party Room", hostNickname = "Host", passcode, moodPresetId } = req.body ?? {};
-    const { room, host, hostToken } = store.createRoom(roomName, hostNickname, {
+    const {
+      roomName = "Party Room",
+      hostNickname = "Host",
       passcode,
       moodPresetId,
-    });
-    return reply.code(201).send({ room, host, hostToken });
+      customCode,
+      isPersonal,
+    } = req.body ?? {};
+
+    if (customCode?.trim()) {
+      const normalized = customCode
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9-]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      if (normalized.length < 3 || normalized.length > 20) {
+        return reply
+          .code(400)
+          .send({ error: "Custom room code must be 3 to 20 letters, numbers, or hyphens." });
+      }
+      if (store.getRoom(normalized) || (await db.loadRoomByCode(normalized))) {
+        return reply
+          .code(409)
+          .send({ error: `Room code "${normalized}" is already taken — try another name.` });
+      }
+    }
+
+    try {
+      const { room, host, hostToken } = store.createRoom(roomName, hostNickname, {
+        passcode,
+        moodPresetId,
+        customCode,
+        isPersonal,
+      });
+      return reply.code(201).send({ room, host, hostToken });
+    } catch (err) {
+      return reply
+        .code(400)
+        .send({ error: err instanceof Error ? err.message : "Failed to create room" });
+    }
   });
 
   app.get<{ Params: { code: string } }>("/api/rooms/:code", async (req, reply) => {

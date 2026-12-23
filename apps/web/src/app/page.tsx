@@ -26,6 +26,7 @@ import {
   QrCode,
   Radio,
   RefreshCw,
+  Repeat,
   Scissors,
   Smartphone,
   Sparkles,
@@ -94,6 +95,13 @@ interface FavoriteSongItem {
 
 const FEATURES = [
   {
+    title: "Personal Playlist Rooms",
+    description:
+      "Create an unlisted room with a custom code (like ROBO-CHILL) that loops your songs endlessly across devices.",
+    icon: Repeat,
+    accent: "text-emerald-400 bg-emerald-500/15 ring-emerald-500/30",
+  },
+  {
     title: "Live Crowd Voting",
     description: "Classic upvotes/downvotes or Vibe Tokens to super-boost your favourite track to #2.",
     icon: ThumbsUp,
@@ -146,8 +154,9 @@ const FEATURES = [
 const HOW_IT_WORKS_STEPS = [
   {
     step: "1",
-    title: "Create a Room",
-    description: "Tap Create Room, name your vibe, and optionally pick a starter mood playlist or 4-digit PIN.",
+    title: "Create a Room or Personal Playlist",
+    description:
+      "Start a public Party Room or an unlisted Personal Playlist with a memorable custom code, auto-loop, and optional PIN.",
     icon: Radio,
     accent: "text-violet-400 bg-violet-500/15 ring-violet-500/30",
   },
@@ -179,7 +188,9 @@ export default function HomePage() {
 
   // Create room modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [roomType, setRoomType] = useState<"party" | "personal">("party");
   const [roomName, setRoomName] = useState("");
+  const [customCode, setCustomCode] = useState("");
   const [hostNickname, setHostNickname] = useState("");
   const [passcode, setPasscode] = useState("");
   const [moodPresetId, setMoodPresetId] = useState<string>("");
@@ -320,13 +331,18 @@ export default function HomePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          roomName: roomName.trim() || "HamroDhun Mix",
+          roomName: roomName.trim() || (roomType === "personal" ? "My Playlist" : "HamroDhun Mix"),
           hostNickname: hostNickname.trim() || "Host",
           passcode: passcode.trim() || undefined,
           moodPresetId: moodPresetId || undefined,
+          customCode: customCode.trim() || undefined,
+          isPersonal: roomType === "personal",
         }),
       });
-      if (!res.ok) throw new Error("Failed to create room. Please try again.");
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(errBody?.error || "Failed to create room. Please try again.");
+      }
       const data = (await res.json()) as {
         room: { code: string; name: string };
         host: { nickname: string };
@@ -970,7 +986,7 @@ export default function HomePage() {
             <h2 className="mt-1 text-xl font-bold text-white sm:text-2xl">Available Features</h2>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {FEATURES.map((feat) => {
               const Icon = feat.icon;
               return (
@@ -1074,15 +1090,68 @@ export default function HomePage() {
             )}
 
             <form onSubmit={handleCreateRoom} className="flex flex-col gap-3.5">
+              {/* Party Room vs Personal Playlist Selector */}
+              <div className="grid grid-cols-2 rounded-xl bg-zinc-950 p-1 ring-1 ring-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setRoomType("party")}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                    roomType === "party"
+                      ? "bg-violet-600 text-white"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  <Radio className="h-3.5 w-3.5" /> Party Room
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoomType("personal")}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                    roomType === "personal"
+                      ? "bg-emerald-600 text-white"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  <Repeat className="h-3.5 w-3.5" /> Personal Playlist
+                </button>
+              </div>
+              <p className="-mt-1 text-[11px] leading-relaxed text-zinc-400">
+                {roomType === "personal"
+                  ? "Unlisted from public Active Rooms, loops your tracks automatically, and stays saved forever via your custom code."
+                  : "Public collaborative room where friends join, add songs, and vote live."}
+              </p>
+
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-400">Room Name</label>
+                <label className="mb-1 block text-xs font-medium text-zinc-400">
+                  {roomType === "personal" ? "Playlist Name" : "Room Name"}
+                </label>
                 <input
                   type="text"
                   autoFocus
-                  placeholder="e.g. Friday Night Mix, Road Trip"
+                  placeholder={
+                    roomType === "personal"
+                      ? "e.g. Late Night Chill, Gym Hits"
+                      : "e.g. Friday Night Mix, Road Trip"
+                  }
                   value={roomName}
                   onChange={(e) => setRoomName(e.target.value)}
                   className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-violet-500"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-zinc-400">
+                  Custom Room Code (Optional — easy to reopen anywhere)
+                </label>
+                <input
+                  type="text"
+                  maxLength={20}
+                  placeholder="e.g. ROBO-CHILL (leave blank for random)"
+                  value={customCode}
+                  onChange={(e) =>
+                    setCustomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ""))
+                  }
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 font-mono text-sm uppercase text-white outline-none focus:border-violet-500"
                 />
               </div>
 
