@@ -1728,7 +1728,7 @@ export default function RoomPage() {
                   <Users className="h-3.5 w-3.5" /> Active Users ({activeUsers.length})
                 </h2>
               </div>
-              <ul className="max-h-[calc(100vh-235px)] min-h-[220px] space-y-2 overflow-y-auto pr-1">
+              <ul className="max-h-[calc(100dvh-280px)] min-h-[200px] space-y-2 overflow-y-auto pr-1">
                 {activeUsers.map((p) => {
                   const isSelf = p.id === snapshot.self.id;
                   return (
@@ -1916,7 +1916,7 @@ export default function RoomPage() {
                   No songs in history yet. Played, skipped, and removed tracks will appear here.
                 </div>
               ) : (
-                <ul className="max-h-[calc(100vh-235px)] min-h-[260px] space-y-2 overflow-y-auto pr-1">
+                <ul className="max-h-[calc(100dvh-280px)] min-h-[200px] space-y-2 overflow-y-auto pr-1">
                   {snapshot.history.map((item) => {
                     const alreadyActive =
                       nowPlaying?.youtubeVideoId === item.youtubeVideoId ||
@@ -2027,11 +2027,11 @@ export default function RoomPage() {
                   </button>
                 </div>
               ) : (
-                <div className="relative">
+                <div className="relative overflow-hidden">
                   <ul
                     ref={queueListRef}
                     onScroll={handleQueueScroll}
-                    className="max-h-[calc(100vh-235px)] min-h-[260px] space-y-2 overflow-y-auto pr-1"
+                    className="max-h-[calc(100dvh-280px)] min-h-[200px] space-y-2 overflow-y-auto pr-1"
                   >
                   {snapshot.queue.map((item, idx) => {
                     const myVote = item.votesByParticipant[snapshot.self.id] ?? 0;
