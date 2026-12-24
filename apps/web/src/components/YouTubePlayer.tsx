@@ -194,6 +194,8 @@ export function YouTubePlayer({
     onTimeUpdate,
   };
 
+  const isUnloadingRef = useRef(false);
+
   const computeTargetSec = () => {
     const s = syncRef.current;
     if (!s.isPlaying) return Math.max(0, s.offsetSec);
@@ -224,12 +226,19 @@ export function YouTubePlayer({
             modestbranding: 1,
             playsinline: 1,
             controls: isGuest ? 0 : 1,
+            iv_load_policy: 3,
+            disablekb: isGuest ? 1 : 0,
+            fs: isGuest ? 0 : 1,
           },
           events: {
             onReady: () => {
               readyRef.current = true;
               const s = syncRef.current;
               if (s.mode === "host") {
+                const target = computeTargetSec();
+                if (target > 1) {
+                  player.seekTo(target, true);
+                }
                 if (s.muted) player.mute();
                 else player.unMute();
                 if (s.isPlaying) player.playVideo();
@@ -256,6 +265,14 @@ export function YouTubePlayer({
                   callbacksRef.current.onPlayStateChange?.(true, event.target.getCurrentTime());
                 }
               } else if (state === YT.PlayerState.PAUSED) {
+                // Ignore browser-induced pauses when tab is hidden, unloading, or unmounting
+                // so switching tabs or leaving the room never pauses the room/TV radio stream
+                if (
+                  isUnloadingRef.current ||
+                  (typeof document !== "undefined" && document.visibilityState !== "visible")
+                ) {
+                  return;
+                }
                 if (lastRemoteIsPlayingRef.current) {
                   lastRemoteIsPlayingRef.current = false;
                   callbacksRef.current.onPlayStateChange?.(false, event.target.getCurrentTime());
@@ -276,8 +293,17 @@ export function YouTubePlayer({
         // Ignore SSR or script load errors
       });
 
+    const markUnloading = () => {
+      isUnloadingRef.current = true;
+    };
+    window.addEventListener("pagehide", markUnloading);
+    window.addEventListener("beforeunload", markUnloading);
+
     return () => {
       cancelled = true;
+      isUnloadingRef.current = true;
+      window.removeEventListener("pagehide", markUnloading);
+      window.removeEventListener("beforeunload", markUnloading);
       readyRef.current = false;
       playerRef.current?.destroy();
       playerRef.current = null;
@@ -623,7 +649,14 @@ export function YouTubePlayer({
               : "relative aspect-video w-full overflow-hidden rounded-xl bg-black lg:max-h-[48vh]"
         }
       >
-        <div ref={containerRef} className="h-full w-full [&>iframe]:h-full [&>iframe]:w-full" />
+        <div
+          ref={containerRef}
+          className={`h-full w-full [&>iframe]:h-full [&>iframe]:w-full ${
+            hideMobileControls || (mode === "synced_guest" && guestUnlocked)
+              ? "pointer-events-none"
+              : ""
+          }`}
+        />
         {mode === "synced_guest" && !guestUnlocked && (
           <button
             type="button"
