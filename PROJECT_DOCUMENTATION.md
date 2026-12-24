@@ -1,8 +1,8 @@
-# Social YouTube Jukebox — Complete Project & SDLC Documentation
+# SongSangai (Social YouTube Jukebox) — Complete Project & SDLC Documentation
 
-> **Working Title:** VibeQueue (Collaborative YouTube Jukebox)  
-> **Platform Strategy:** Mobile-First Web App (PWA) first → Native Mobile App (React Native / Flutter) in Phase 4  
-> **Document Version:** 1.3 *(Deployed on Render + Netlify + Supabase; Phases 1–3 + Host Moderation, Live Chat/Activity Log, Drag-and-Drop Reorder, Smooth Fade, Unattended Radio Mode & Mobile PWA/Background Support Complete)*  
+> **Product Name:** SongSangai (*"Listen Together on One Shared Queue"*, formerly VibeQueue)  
+> **Platform Strategy:** Mobile-First Web App (PWA) + Commercial Smart TV Signage Display  
+> **Document Version:** 2.0 *(Deployed on Vercel + Render + Supabase; Phases 1–3 + Personal Playlists, Karaoke Cinema Mode, Full B2B Venue Branding Studio, Staff PIN Lock, Approval Queue, Animated TV Banners & Tailwind v3 Smart TV Compatibility Complete)*  
 
 ---
 
@@ -161,7 +161,7 @@ flowchart LR
 ### 3.2 Recommended Tech Stack
 | Layer | Technology | Why |
 | :--- | :--- | :--- |
-| **Frontend (Web + PWA)** | **Next.js (React) + TypeScript + Tailwind CSS** | Mobile-first responsive UI, easy PWA setup, fast routing for `/room/[code]` and `/room/[code]/tv`. |
+| **Frontend (Web + PWA + Smart TV)** | **Next.js 15 (React 19) + TypeScript + Tailwind CSS v3.4** | Mobile-first responsive UI, PWA manifest, and universal Smart TV browser compatibility (Samsung Tizen, LG webOS, Android TV, Fire TV — standard CSS without `@layer`/`oklch`). |
 | **Real-Time Transport** | **Socket.IO** | Native room management, automatic reconnection, fallback transport, easy horizontal scaling with Redis adapter. |
 | **Backend API** | **Node.js + Fastify (or Express) + TypeScript** | Shared TypeScript types between frontend and backend; clean separation so a future mobile app uses the exact same API. |
 | **Primary Database** | **PostgreSQL (with Prisma or Drizzle ORM)** | Reliable relational storage for rooms, users, played history, and Party Wrapped stats. |
@@ -223,7 +223,8 @@ Vote
 | :--- | :--- |
 | `GET /health` | Server health check + PostgreSQL status (`connected` or `in-memory`). |
 | `GET /api/stats` | Global live stats: active rooms, online listeners, total rooms, songs played, starter playlists. |
-| `GET /api/rooms` | Lists all live active rooms (hiding 0-online ghost rooms unless `keepActive`). |
+| `GET /api/rooms` | Lists all live active rooms (hiding unlisted personal playlists and 0-online empty rooms unless `keepActive`). |
+| `GET /api/rooms/meta?codes=...` | Batch metadata lookup for Recent Rooms & Personal Playlists on the landing page. |
 | `POST /api/rooms` | Creates a new room (with optional PIN & Mood Starter Pack) and returns `{ room, host, hostToken }`. |
 | `GET /api/rooms/:code` | Returns room metadata, online count, queued count, and played count (falls back to PostgreSQL for ended rooms). |
 | `GET /api/rooms/:code/wrapped` | Returns permanent Party Wrapped summary and played tracklist from memory or PostgreSQL. |
@@ -248,6 +249,11 @@ Vote
 | Client → Server | `room:update_settings` | `{ roomCode, playbackMode?, votingMode?, settings? }` | Admin-only room rules, Host/Synced mode, Classic/Tokens mode, Queue Lock, and SponsorBlock toggle. |
 | Client → Server | `participant:set_role` | `{ roomCode, targetParticipantId, action }` | Admin-only Co-Host promotion/demotion or full Host transfer ("Pass the Mic"). |
 | Client → Server | `participant:kick` | `{ roomCode, targetParticipantId }` | Admin-only kick & session-token ban for disruptive guests. |
+| Client → Server | `queue:approve` / `queue:reject` | `{ roomCode, queueItemId }` | Host/Co-Host approves a pending guest track into the live queue or rejects it to history. |
+| Client → Server | `queue:trigger_autodj` | `{ roomCode }` | Manually triggers Auto-DJ Filler to queue 2 tracks when the queue is empty. |
+| Client → Server | `queue:requeue_history` | `{ roomCode }` | Adds all non-active songs from room history back into the queue. |
+| Client → Server | `room:set_staff_pin` | `{ roomCode, staffPin }` | Host sets, updates, or clears the Venue Staff PIN (SHA-256 hashed in `rooms.staff_pin_hash`). |
+| Client → Server | `room:staff_auth` | `{ roomCode, staffPin, desiredRole }` | Authenticates staff on any device as `ADMIN` or `CO_HOST` (rate-limited: 5 attempts / 60s). |
 | Client → Server | `room:end` | `{ roomCode }` | Admin-only session end; compiles and broadcasts Party Wrapped. |
 | Client → Server | `reaction:send` | `{ roomCode, emoji }` | Broadcasts floating live emoji reaction. |
 | Server → Client | `chat:message` | `{ message }` | Broadcasts user chat messages and live system activity logs. |
@@ -368,9 +374,10 @@ flowchart LR
 | **M3: Beta Playback** | Dev — Phase 2 | **Done** | QR code invites, playlist import, SponsorBlock auto-trim, Synced Listen-Together mode, error auto-skip, 5m host reconnect grace period. | Playlist imports cleanly; non-music intros auto-skip; remote devices stay within 1.5s sync. |
 | **M4: Feature Complete (v1)** | Dev — Phase 3 | **Done** | Vote tokens, DJ Karma, Tug-of-War skip bar, live reactions, TV Display mode (`/tv`), Party Wrapped (`/wrapped`), Recent Parties history, one-click YouTube playlist export, PostgreSQL persistence. | Full end-to-end party session runs smoothly from QR join to persistent Party Wrapped summary. |
 | **M5: QA & Hardening** | Testing & QA | **Done** | 21 Vitest unit + multi-client Socket.IO integration tests, mobile-first room UI/UX, Host moderation (kick/pin/seek/reorder), ghost room cleanup, and live Supabase SQL verification. | All automated tests pass; typechecks green across all workspaces. |
-| **M6: Public Launch (v1.0)** | Deployment | **Done** | Deployed Backend on Render (`music-jukebox.onrender.com`), Frontend on Netlify (`music-jukebox-web.netlify.app`), and PostgreSQL on Supabase (IPv4 Session Pooler). | Live public URLs connected end-to-end with real-time WebSockets and persistent DB. |
-| **M7: Smart & Multi-Source** | Dev — Phase 4 | **Planned** | Spotify link auto-match, AI Vibe Check / Auto-DJ, PWA installability. | Pasting a Spotify track URL queues the matching YouTube song seamlessly. |
-| **M8: Mobile Companion** | Dev — Phase 4 | **Planned** | React Native / Expo app connected to existing backend API & WebSockets. | App builds for iOS/Android test tracks and syncs live with web rooms. |
+| **M6: Public Launch (v1.0)** | Deployment | **Done** | Deployed Backend on Render (`music-jukebox.onrender.com`), Frontend on Vercel, and PostgreSQL on Supabase (IPv4 Session Pooler). | Live public URLs connected end-to-end with real-time WebSockets and persistent DB. |
+| **M6.5: Venue Mode & Personal Playlists (v2.0)** | Commercial & UX Expansion | **Done** | Rebranded to **SongSangai**, Personal Playlists (custom codes, unlisted, loop), Karaoke Cinema Mode, Staff PIN Venue Lock, Staff Approval Queue, Venue Branding Studio (4 themes, custom hex, photo promos, 8s interstitials, 4 animated banners, rotating review QR), Branded Customer Phone Room, Themed Printable Table Tent QR, Tailwind v3 Smart TV compatibility, and radio-safe background tab handling. | Full B2B venue signage & personal playlist workflows verified across laptop, phone, and Smart TV browsers with 25 passing tests. |
+| **M7: Smart & Multi-Source** | Dev — Phase 4 | **Planned** | Redis distributed cache / Socket.IO adapter, Spotify link auto-match, AI Vibe Check. | Pasting a Spotify track URL queues the matching YouTube song seamlessly; multi-instance horizontal scaling. |
+| **M8: Billing & Native Companion** | Dev — Phase 4 | **Planned** | Venue Pro subscription billing (eSewa/Khalti/Stripe) and optional native companion app. | Paid Venue Pro tiers unlock white-label signage & analytics. |
 
 ---
 
