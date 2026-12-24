@@ -869,7 +869,7 @@ export function VenueStudioModal({
                         Blinding Lights
                       </p>
                       <p className="truncate text-[8px] opacity-65">The Weeknd · Requested by Mia</p>
-                      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-current/15">
+                      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-zinc-500/25">
                         <div
                           className="h-full w-2/3 rounded-full"
                           style={{ backgroundColor: previewTheme.brandHex }}
@@ -880,7 +880,7 @@ export function VenueStudioModal({
 
                   {/* Mini Right Signage Panel */}
                   <div
-                    className="flex flex-col justify-between rounded-xl border border-current/10 p-2"
+                    className="flex flex-col justify-between rounded-xl border border-zinc-500/20 p-2"
                     style={{ background: previewTheme.previewPanel }}
                   >
                     <div className="flex items-center gap-1.5">
@@ -932,7 +932,7 @@ export function VenueStudioModal({
                     </div>
 
                     {/* Mini QR Box */}
-                    <div className="flex items-center justify-between rounded-lg bg-current/5 px-1.5 py-1">
+                    <div className="flex items-center justify-between rounded-lg bg-zinc-500/15 px-1.5 py-1">
                       <div>
                         <p
                           className="text-[6px] font-extrabold uppercase tracking-wider"

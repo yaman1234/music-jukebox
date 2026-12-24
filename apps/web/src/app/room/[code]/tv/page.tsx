@@ -277,7 +277,7 @@ export default function TvDisplayPage() {
 
   if (needsPasscode) {
     return (
-      <main className="fixed inset-0 flex h-dvh w-screen items-center justify-center bg-zinc-950 p-6">
+      <main className="fixed inset-0 flex h-screen w-screen items-center justify-center bg-zinc-950 p-6">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -317,7 +317,7 @@ export default function TvDisplayPage() {
 
   if (!snapshot) {
     return (
-      <main className="fixed inset-0 flex h-dvh w-screen items-center justify-center bg-zinc-950 p-6 text-center">
+      <main className="fixed inset-0 flex h-screen w-screen items-center justify-center bg-zinc-950 p-6 text-center">
         <p className="text-lg font-semibold text-zinc-300 sm:text-2xl">
           {error ?? `Connecting TV Display to ${roomCode}...`}
         </p>
@@ -355,7 +355,7 @@ export default function TvDisplayPage() {
 
   return (
     <main
-      className={`fixed inset-0 h-dvh w-screen overflow-hidden select-none ${theme.pageBg} ${theme.textPrimary}`}
+      className={`fixed inset-0 h-screen w-screen overflow-hidden select-none ${theme.pageBg} ${theme.textPrimary}`}
     >
       {/* Full-Bleed Cinematic Ambient Backdrop */}
       {nowPlaying ? (
@@ -372,7 +372,7 @@ export default function TvDisplayPage() {
         style={{ backgroundColor: theme.brandHex }}
       />
       <div
-        className="pointer-events-none absolute -bottom-40 -right-24 h-[32rem] w-[32rem] rounded-full opacity-18 blur-[140px]"
+        className="pointer-events-none absolute -bottom-40 -right-24 h-[32rem] w-[32rem] rounded-full opacity-20 blur-[140px]"
         style={{ backgroundColor: theme.brandHex }}
       />
 
@@ -518,8 +518,8 @@ export default function TvDisplayPage() {
                     cinemaMode
                       ? "fixed inset-0 z-50 flex flex-col bg-black text-white"
                       : showLyrics
-                        ? "mx-auto w-full max-w-[calc(44dvh*16/9)]"
-                        : "mx-auto w-full max-w-[calc(48dvh*16/9)] xl:max-w-[calc(52dvh*16/9)]"
+                        ? "mx-auto w-full max-w-[calc(44vh*16/9)]"
+                        : "mx-auto w-full max-w-[calc(48vh*16/9)] xl:max-w-[calc(52vh*16/9)]"
                   }
                 >
                   {cinemaMode && (
@@ -652,7 +652,7 @@ export default function TvDisplayPage() {
 
                 {/* Optional Synced Lyrics Column when toggled ON */}
                 {showLyrics && (
-                  <div className="h-full max-h-[46dvh] min-h-0 overflow-hidden">
+                  <div className="h-full max-h-[46vh] min-h-0 overflow-hidden">
                     <LyricsPanel
                       title={nowPlaying.title}
                       channelName={nowPlaying.channelName}
@@ -691,7 +691,7 @@ export default function TvDisplayPage() {
                   <div className="mt-2">
                     <div
                       className={`h-1 w-full overflow-hidden rounded-full ${
-                        theme.isLight ? "bg-zinc-900/12" : "bg-white/15"
+                        theme.isLight ? "bg-zinc-900/15" : "bg-white/15"
                       }`}
                     >
                       <div
@@ -790,7 +790,7 @@ export default function TvDisplayPage() {
                     src={venueLogoUrl}
                     alt={venueName}
                     onError={() => setLogoFailed(true)}
-                    className="h-12 w-12 shrink-0 rounded-2xl bg-white/10 object-contain p-1 ring-1 ring-current/15 xl:h-14 xl:w-14"
+                    className="h-12 w-12 shrink-0 rounded-2xl bg-white/10 object-contain p-1 ring-1 ring-white/15 xl:h-14 xl:w-14"
                   />
                 )}
                 <div className="min-w-0">
@@ -1083,7 +1083,7 @@ export default function TvDisplayPage() {
               <img
                 src={interstitialSlide.imageUrl}
                 alt={interstitialSlide.title}
-                className="my-6 max-h-[42dvh] rounded-3xl object-cover shadow-2xl ring-1 ring-white/15"
+                className="my-6 max-h-[42vh] rounded-3xl object-cover shadow-2xl ring-1 ring-white/15"
               />
             )}
             <h2 className="mt-2 text-4xl font-black tracking-tight sm:text-6xl">
