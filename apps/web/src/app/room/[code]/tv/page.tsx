@@ -47,7 +47,6 @@ export default function TvDisplayPage() {
   const roomCode = (params.code ?? "").toUpperCase();
 
   const socketRef = useRef<Socket<ServerToClientEvents, ClientToServerEvents> | null>(null);
-  const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevTrackIdRef = useRef<string | null>(null);
 
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
@@ -60,7 +59,6 @@ export default function TvDisplayPage() {
   const [tvSoundEnabled, setTvSoundEnabled] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
   const [cinemaSubtitles, setCinemaSubtitles] = useState(true);
-  const [controlsVisible, setControlsVisible] = useState(true);
   const [needsPasscode, setNeedsPasscode] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -83,22 +81,6 @@ export default function TvDisplayPage() {
     const timer = setInterval(() => setClockText(formatClock(new Date())), 15_000);
     return () => clearInterval(timer);
   }, []);
-
-  // Auto-hide the floating controls dock after 3.5s of mouse/touch inactivity
-  const revealControls = useCallback(() => {
-    setControlsVisible(true);
-    if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
-    controlsTimerRef.current = setTimeout(() => {
-      setControlsVisible(false);
-    }, 3500);
-  }, []);
-
-  useEffect(() => {
-    revealControls();
-    return () => {
-      if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
-    };
-  }, [revealControls]);
 
   const connectTv = useCallback(
     (passcode?: string) => {
@@ -373,8 +355,6 @@ export default function TvDisplayPage() {
 
   return (
     <main
-      onMouseMove={revealControls}
-      onTouchStart={revealControls}
       className={`fixed inset-0 h-dvh w-screen overflow-hidden select-none ${theme.pageBg} ${theme.textPrimary}`}
     >
       {/* Full-Bleed Cinematic Ambient Backdrop */}
@@ -396,62 +376,6 @@ export default function TvDisplayPage() {
         style={{ backgroundColor: theme.brandHex }}
       />
 
-      {/* Auto-Hiding Floating Controls Pill */}
-      {!cinemaMode && (
-        <div
-          className={`fixed left-1/2 top-3.5 z-40 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-black/80 px-2.5 py-1.5 text-white shadow-2xl backdrop-blur-xl transition-opacity duration-500 ${
-            controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setTvSoundEnabled((s) => !s)}
-            disabled={!nowPlaying}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 transition disabled:opacity-40 ${
-              tvSoundEnabled
-                ? "bg-emerald-500/25 text-emerald-200 ring-emerald-400/50"
-                : "bg-white/10 text-white/85 ring-white/15 hover:bg-white/20"
-            }`}
-          >
-            {tvSoundEnabled ? (
-              <>
-                <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Sound: On</span>
-              </>
-            ) : (
-              <>
-                <VolumeX className="h-3.5 w-3.5 text-white/60" />
-                <span>Sound: Off</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowLyrics((s) => !s)}
-            disabled={!nowPlaying}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 transition disabled:opacity-40 ${
-              showLyrics
-                ? "bg-white/25 text-white ring-white/40"
-                : "bg-white/10 text-white/85 ring-white/15 hover:bg-white/20"
-            }`}
-          >
-            <Mic2 className="h-3.5 w-3.5" />
-            <span>{showLyrics ? "Lyrics: On" : "Lyrics"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setCinemaMode(true)}
-            disabled={!nowPlaying}
-            className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white/85 ring-1 ring-white/15 transition hover:bg-white/20 disabled:opacity-40"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-            <span>Cinema</span>
-          </button>
-        </div>
-      )}
-
       {/* Floating Mystery Reveal Toast */}
       {mysteryBanner && (
         <div className="pointer-events-none fixed left-1/2 top-16 z-30 -translate-x-1/2 rounded-full border border-fuchsia-400/40 bg-black/85 px-6 py-2 text-center text-sm font-semibold text-fuchsia-200 shadow-2xl backdrop-blur-xl">
@@ -464,9 +388,9 @@ export default function TvDisplayPage() {
       <div className="grid min-h-0 flex-1 w-full grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.68fr)_minmax(340px,1fr)] lg:gap-7 xl:gap-10">
         {/* LEFT ZONE (~63%): Pure Cinematic Music Stage */}
         <section className="flex min-h-0 flex-col justify-between gap-4">
-          {/* Minimal Top Status Bar with Animated Equalizer + Live Local Clock */}
-          <div className="flex shrink-0 items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
+          {/* Top Status Bar: Now Playing + Always-Visible Controls (Left), Stats & Clock (Right) */}
+          <div className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <span
                 className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-bold uppercase tracking-widest backdrop-blur-md ${theme.cardBg} ${theme.cardBorder}`}
               >
@@ -500,9 +424,61 @@ export default function TvDisplayPage() {
                     : "Ready"}
                 </span>
               </span>
-              <span className={`hidden text-sm font-medium sm:inline ${theme.textSecondary}`}>
-                {snapshot.room.name}
-              </span>
+
+              <button
+                type="button"
+                onClick={() => setTvSoundEnabled((s) => !s)}
+                disabled={!nowPlaying}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold backdrop-blur-md transition disabled:opacity-40 ${
+                  tvSoundEnabled
+                    ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-300"
+                    : `${theme.cardBg} ${theme.cardBorder} ${theme.textSecondary} hover:opacity-100`
+                }`}
+              >
+                {tvSoundEnabled ? (
+                  <>
+                    <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Sound: On</span>
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="h-3.5 w-3.5 opacity-70" />
+                    <span>Sound: Off</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLyrics((s) => !s)}
+                disabled={!nowPlaying}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold backdrop-blur-md transition disabled:opacity-40 ${
+                  showLyrics
+                    ? "text-white"
+                    : `${theme.cardBg} ${theme.cardBorder} ${theme.textSecondary} hover:opacity-100`
+                }`}
+                style={
+                  showLyrics
+                    ? {
+                        borderColor: theme.brandHex,
+                        backgroundColor: `${theme.brandHex}35`,
+                      }
+                    : undefined
+                }
+              >
+                <Mic2 className="h-3.5 w-3.5" />
+                <span>{showLyrics ? "Lyrics: On" : "Lyrics"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCinemaMode(true)}
+                disabled={!nowPlaying}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold backdrop-blur-md transition disabled:opacity-40 ${theme.cardBg} ${theme.cardBorder} ${theme.textSecondary} hover:opacity-100`}
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span>Cinema</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-2.5">
@@ -528,18 +504,22 @@ export default function TvDisplayPage() {
 
           {/* Centerpiece: Now Playing Artwork/Video + Oversized Typography */}
           {nowPlaying ? (
-            <div className="flex min-h-0 flex-1 flex-col justify-center gap-4 lg:gap-5">
+            <div className="flex min-h-0 flex-1 flex-col justify-between gap-3 lg:gap-4">
               <div
                 className={
                   showLyrics
-                    ? "grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2 md:items-center"
-                    : "flex min-h-0 flex-1 flex-col justify-center gap-4 lg:gap-5"
+                    ? "grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden md:grid-cols-2 md:items-center"
+                    : "flex min-h-0 flex-1 items-center justify-center overflow-hidden"
                 }
               >
                 {/* Media Wrapper: switches to fixed edge-to-edge Cinema Mode without unmounting player */}
                 <div
                   className={
-                    cinemaMode ? "fixed inset-0 z-50 flex flex-col bg-black text-white" : "w-full"
+                    cinemaMode
+                      ? "fixed inset-0 z-50 flex flex-col bg-black text-white"
+                      : showLyrics
+                        ? "mx-auto w-full max-w-[calc(44dvh*16/9)]"
+                        : "mx-auto w-full max-w-[calc(48dvh*16/9)] xl:max-w-[calc(52dvh*16/9)]"
                   }
                 >
                   {cinemaMode && (
@@ -645,9 +625,7 @@ export default function TvDisplayPage() {
                           className={
                             cinemaMode
                               ? "h-full w-full object-contain"
-                              : showLyrics
-                                ? "aspect-video w-full object-cover"
-                                : "aspect-video max-h-[44dvh] w-full object-cover xl:max-h-[48dvh]"
+                              : "aspect-video w-full object-cover"
                           }
                         />
                       </div>
@@ -685,14 +663,14 @@ export default function TvDisplayPage() {
                 )}
               </div>
 
-              {/* Bold, Room-Readable Track Title, Artist & Sleek Progress Bar */}
+              {/* Compact Track Title, Artist & Sleek Progress Bar */}
               <div className="shrink-0">
-                <h1 className="line-clamp-2 text-2xl font-black leading-[1.12] tracking-tight sm:text-3xl lg:text-4xl xl:text-5xl">
+                <h1 className="line-clamp-1 text-lg font-extrabold leading-tight tracking-tight sm:text-xl lg:text-2xl xl:text-3xl">
                   {nowPlaying.title}
                 </h1>
 
                 <div
-                  className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm sm:text-base lg:text-lg ${theme.textSecondary}`}
+                  className={`mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm ${theme.textSecondary}`}
                 >
                   <span className="font-semibold">{nowPlaying.channelName}</span>
                   <span className="opacity-35">•</span>
@@ -702,17 +680,17 @@ export default function TvDisplayPage() {
                       : `Requested by ${nowPlaying.addedByNickname}`}
                   </span>
                   {nowPlaying.dedication && (
-                    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-pink-500/20 px-3 py-0.5 text-xs font-medium text-pink-400 ring-1 ring-pink-400/30">
-                      <MessageSquareHeart className="h-3.5 w-3.5 shrink-0" />
+                    <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-pink-500/20 px-2.5 py-0.5 text-[11px] font-medium text-pink-400 ring-1 ring-pink-400/30">
+                      <MessageSquareHeart className="h-3 w-3 shrink-0" />
                       <span className="truncate">&ldquo;{nowPlaying.dedication}&rdquo;</span>
                     </span>
                   )}
                 </div>
 
                 {durationSec > 0 && (
-                  <div className="mt-3.5 lg:mt-4">
+                  <div className="mt-2">
                     <div
-                      className={`h-1.5 w-full overflow-hidden rounded-full ${
+                      className={`h-1 w-full overflow-hidden rounded-full ${
                         theme.isLight ? "bg-zinc-900/12" : "bg-white/15"
                       }`}
                     >
@@ -724,7 +702,7 @@ export default function TvDisplayPage() {
                         }}
                       />
                     </div>
-                    <div className={`mt-1.5 flex justify-between font-mono text-xs ${theme.textMuted}`}>
+                    <div className={`mt-1 flex justify-between font-mono text-[11px] ${theme.textMuted}`}>
                       <span>{formatDuration(elapsedSec)}</span>
                       <span>{formatDuration(durationSec)}</span>
                     </div>
@@ -748,39 +726,39 @@ export default function TvDisplayPage() {
 
           {/* Minimal Up Next Strip (2 tracks max) */}
           <div className="shrink-0 [@media(max-height:460px)]:hidden">
-            <div className="mb-2 flex items-center justify-between">
-              <p className={`text-[11px] font-bold uppercase tracking-[0.2em] ${theme.textMuted}`}>
+            <div className="mb-1.5 flex items-center justify-between">
+              <p className={`text-[10px] font-bold uppercase tracking-[0.2em] ${theme.textMuted}`}>
                 Up Next {snapshot.queue.length > 0 ? `· ${snapshot.queue.length} in queue` : ""}
               </p>
             </div>
             {upNextTop2.length === 0 ? (
               <div
-                className={`rounded-2xl border px-4 py-3 text-sm backdrop-blur-md ${theme.cardBg} ${theme.cardBorder} ${theme.textMuted}`}
+                className={`rounded-xl border px-3.5 py-2 text-xs backdrop-blur-md ${theme.cardBg} ${theme.cardBorder} ${theme.textMuted}`}
               >
                 Queue is open — scan the QR code to pick what plays next.
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {upNextTop2.map((item, idx) => (
                   <div
                     key={item.id}
                     className={`${
                       idx > 0 ? "hidden sm:flex" : "flex"
-                    } items-center gap-3 rounded-2xl border p-2.5 backdrop-blur-xl ${theme.cardBg} ${theme.cardBorder}`}
+                    } items-center gap-2.5 rounded-xl border p-2 backdrop-blur-xl ${theme.cardBg} ${theme.cardBorder}`}
                   >
                     <img
                       src={item.thumbnailUrl}
                       alt={item.title}
-                      className="h-11 w-16 shrink-0 rounded-xl object-cover shadow-md"
+                      className="h-9 w-14 shrink-0 rounded-lg object-cover shadow-md"
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-bold">{item.title}</p>
-                      <p className={`truncate text-xs ${theme.textMuted}`}>
+                      <p className="truncate text-xs font-bold">{item.title}</p>
+                      <p className={`truncate text-[11px] ${theme.textMuted}`}>
                         #{idx + 2} · {item.addedByNickname}
                       </p>
                     </div>
                     <span
-                      className={`shrink-0 rounded-lg px-2 py-1 font-mono text-xs font-bold ${
+                      className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
                         theme.isLight ? "bg-zinc-900/10" : "bg-black/40"
                       } ${
                         item.netVotes > 0
@@ -801,22 +779,22 @@ export default function TvDisplayPage() {
 
         {/* RIGHT ZONE (~37%): Dedicated Branded Venue Signage Panel */}
         <aside
-          className={`hidden min-h-0 flex-col justify-between gap-4 rounded-3xl border p-5 shadow-2xl backdrop-blur-2xl lg:flex xl:p-7 ${theme.panelBg} ${theme.panelBorder}`}
+          className={`hidden min-h-0 flex-col justify-between gap-3 overflow-hidden rounded-3xl border p-4 shadow-2xl backdrop-blur-2xl lg:flex xl:gap-4 xl:p-6 ${theme.panelBg} ${theme.panelBorder}`}
         >
           {/* 1. Venue Identity Header */}
           <div className="shrink-0">
             {venueName ? (
-              <div className="flex items-center gap-3.5">
+              <div className="flex items-center gap-3">
                 {venueLogoUrl && (
                   <img
                     src={venueLogoUrl}
                     alt={venueName}
                     onError={() => setLogoFailed(true)}
-                    className="h-14 w-14 shrink-0 rounded-2xl bg-white/10 object-contain p-1.5 ring-1 ring-current/15"
+                    className="h-12 w-12 shrink-0 rounded-2xl bg-white/10 object-contain p-1 ring-1 ring-current/15 xl:h-14 xl:w-14"
                   />
                 )}
                 <div className="min-w-0">
-                  <h2 className="truncate text-2xl font-black tracking-tight xl:text-3xl">
+                  <h2 className="truncate text-xl font-black tracking-tight xl:text-3xl">
                     {venueName}
                   </h2>
                   {(venueTagline || venueSocialHandle) && (
@@ -832,26 +810,26 @@ export default function TvDisplayPage() {
               </div>
             ) : (
               <div>
-                <h2 className="text-3xl font-black tracking-tight xl:text-4xl">
+                <h2 className="text-2xl font-black tracking-tight xl:text-4xl">
                   Song<span style={{ color: theme.brandHex }}>Sangai</span>
                 </h2>
-                <p className={`mt-1 text-xs font-medium xl:text-sm ${theme.textSecondary}`}>
+                <p className={`mt-0.5 text-xs font-medium xl:text-sm ${theme.textSecondary}`}>
                   Listen Together on One Shared Queue
                 </p>
               </div>
             )}
           </div>
 
-          {/* 2. Rich Visual Promo / Offer Spotlight Card */}
+          {/* 2. Rich Visual Promo / Offer Spotlight Card (flex-1 min-h-0 so it adapts smoothly & NEVER overlaps QR) */}
           <div
             key={activeSlide?.id ?? "default-promo"}
-            className="animate-fade-slide shrink-0 overflow-hidden rounded-2xl border p-4 xl:p-5"
+            className="animate-fade-slide flex min-h-0 flex-1 flex-col justify-center overflow-hidden rounded-2xl border p-3.5 xl:p-4"
             style={{
               borderColor: `${theme.brandHex}40`,
               background: `linear-gradient(135deg, ${theme.brandHex}24 0%, ${theme.brandHex}08 100%)`,
             }}
           >
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
               <span
                 className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.18em]"
                 style={{ color: theme.brandHex }}
@@ -890,62 +868,68 @@ export default function TvDisplayPage() {
             </div>
 
             {activeSlide?.imageUrl && (
-              <img
-                src={activeSlide.imageUrl}
-                alt={activeSlide.title}
-                className="mb-2.5 aspect-[16/8] w-full rounded-xl object-cover shadow-md"
-              />
+              <div className="mb-2.5 min-h-0 flex-1 overflow-hidden rounded-xl bg-black/20">
+                <img
+                  src={activeSlide.imageUrl}
+                  alt={activeSlide.title}
+                  className="h-full w-full object-cover shadow-md"
+                />
+              </div>
             )}
 
-            <p className="line-clamp-2 text-lg font-extrabold leading-snug tracking-tight xl:text-2xl">
-              {activeSlide?.title || "Control the vibe! Request songs & upvote your favorites live."}
-            </p>
-            {activeSlide?.subtitle && (
-              <p className={`mt-1 line-clamp-2 text-xs font-medium xl:text-sm ${theme.textSecondary}`}>
-                {activeSlide.subtitle}
+            <div className="shrink-0">
+              <p className="line-clamp-2 text-base font-extrabold leading-snug tracking-tight xl:text-xl">
+                {activeSlide?.title || "Control the vibe! Request songs & upvote your favorites live."}
               </p>
-            )}
+              {activeSlide?.subtitle && (
+                <p className={`mt-0.5 line-clamp-2 text-xs font-medium xl:text-sm ${theme.textSecondary}`}>
+                  {activeSlide.subtitle}
+                </p>
+              )}
+            </div>
           </div>
 
-          {/* 3. Large Scan-to-Request QR Hero (alternates with Review/Social QR when configured) */}
+          {/* 3. High-Contrast Scan-to-Request QR Card (shrink-0 horizontal layout so it never clips or overlaps) */}
           <div
-            className={`flex min-h-0 flex-1 flex-col items-center justify-center rounded-2xl border p-4 text-center xl:p-5 ${theme.cardBg} ${theme.cardBorder}`}
+            className={`flex shrink-0 items-center gap-4 rounded-2xl border p-3.5 xl:p-4 ${theme.cardBg} ${theme.cardBorder}`}
           >
             {activeQrUrl && (
-              <div className="rounded-2xl bg-white p-3.5 shadow-[0_16px_45px_rgba(0,0,0,0.35)]">
+              <div className="shrink-0 rounded-2xl bg-white p-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.35)]">
                 <div className="hidden xl:block">
-                  <QRCodeSVG value={activeQrUrl} size={160} level="M" />
+                  <QRCodeSVG value={activeQrUrl} size={116} level="M" />
                 </div>
                 <div className="xl:hidden">
-                  <QRCodeSVG value={activeQrUrl} size={132} level="M" />
+                  <QRCodeSVG value={activeQrUrl} size={96} level="M" />
                 </div>
               </div>
             )}
-            <p
-              className="mt-3 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.2em]"
-              style={{ color: theme.brandHex }}
-            >
-              {isReviewQr ? (
-                <>
-                  <Star className="h-3.5 w-3.5" /> Love the Vibe? Follow &amp; Review
-                </>
-              ) : (
-                "Scan to Pick the Next Song"
-              )}
-            </p>
-            <p className="mt-1 font-mono text-2xl font-black tracking-[0.18em] xl:text-3xl">
-              {isReviewQr ? venueSocialHandle || venueName || roomCode : roomCode}
-            </p>
-            <p className={`mt-0.5 text-xs ${theme.textMuted}`}>
-              {isReviewQr ? "Scan with your phone camera" : "No app download · No login needed"}
-            </p>
+            <div className="min-w-0 flex-1 text-left">
+              <p
+                className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.16em]"
+                style={{ color: theme.brandHex }}
+              >
+                {isReviewQr ? (
+                  <>
+                    <Star className="h-3.5 w-3.5 shrink-0" /> Follow &amp; Review
+                  </>
+                ) : (
+                  "Scan to Pick Next Song"
+                )}
+              </p>
+              <p className="mt-1 truncate font-mono text-2xl font-black tracking-[0.16em] xl:text-3xl">
+                {isReviewQr ? venueSocialHandle || venueName || roomCode : roomCode}
+              </p>
+              <p className={`mt-1 text-[11px] leading-snug ${theme.textMuted}`}>
+                {isReviewQr ? "Scan with your phone camera" : "No app download · No login needed"}
+              </p>
+            </div>
           </div>
 
           {/* 4. Free Guest Wi-Fi Card + Subtle Watermark */}
-          <div className="shrink-0 space-y-2.5">
+          <div className="shrink-0 space-y-2">
             {venueWifiName && (
               <div
-                className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 ${theme.cardBg} ${theme.cardBorder}`}
+                className={`flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 ${theme.cardBg} ${theme.cardBorder}`}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <Wifi className="h-4 w-4 shrink-0" style={{ color: theme.brandHex }} />
@@ -968,7 +952,7 @@ export default function TvDisplayPage() {
             )}
 
             {venueName && (
-              <p className={`text-center text-[10px] font-semibold uppercase tracking-[0.22em] opacity-40`}>
+              <p className="text-center text-[10px] font-semibold uppercase tracking-[0.22em] opacity-40">
                 Powered by SongSangai
               </p>
             )}
