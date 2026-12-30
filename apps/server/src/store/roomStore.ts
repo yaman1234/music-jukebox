@@ -275,6 +275,13 @@ export class RoomStore {
 
     const preset = getMoodPresetById(options?.moodPresetId);
     if (preset) {
+      room.settings.autoDjLanguage = preset.autoDj.language;
+      room.settings.autoDjGenre = preset.autoDj.genre;
+      room.settings.autoDjArtists = preset.autoDj.artists;
+      if (!isPersonal) {
+        room.settings.autoDjEnabled = true;
+      }
+
       const baseTime = Date.now();
       preset.tracks.forEach((track, idx) => {
         const item: QueueItem = {
@@ -1226,11 +1233,12 @@ export class RoomStore {
       };
     }
 
+    const minQueue = Math.max(1, Math.min(5, state.room.settings.autoDjMinQueue ?? 1));
     const needsAutoDj =
       state.room.status === "ACTIVE" &&
       state.room.settings.autoDjEnabled &&
       !state.room.settings.loopPlaylist &&
-      state.queue.length === 0 &&
+      state.queue.length < minQueue &&
       !state.autoDjInFlight;
 
     return { state, mysteryReveal, needsAutoDj };
@@ -1244,7 +1252,10 @@ export class RoomStore {
     const force = Boolean(options?.force);
     if (!state || state.room.status !== "ACTIVE") return null;
     if (!force && !state.room.settings.autoDjEnabled) return null;
-    if (state.queue.length > 0 || state.autoDjInFlight) return null;
+    const minQueue = Math.max(1, Math.min(5, state.room.settings.autoDjMinQueue ?? 1));
+    if ((!force && state.queue.length >= minQueue) || state.autoDjInFlight) return null;
+
+    const desiredCount = force ? 2 : Math.max(2, minQueue - state.queue.length);
 
     state.autoDjInFlight = true;
     try {
@@ -1253,7 +1264,10 @@ export class RoomStore {
         queue: state.queue,
         nowPlaying: state.playback.nowPlaying,
         maxSongDurationSec: state.room.settings.maxSongDurationSec,
-        count: 2,
+        language: state.room.settings.autoDjLanguage,
+        genre: state.room.settings.autoDjGenre,
+        artists: state.room.settings.autoDjArtists,
+        count: desiredCount,
       });
 
       if (picks.length === 0) return null;
@@ -1264,11 +1278,12 @@ export class RoomStore {
       );
 
       // Re-verify room state after async network calls (room may have ended,
-      // Auto-DJ may have been disabled, or a guest may have added a song meanwhile)
+      // Auto-DJ may have been disabled, or guests may have filled the queue meanwhile)
+      const latestMinQueue = Math.max(1, Math.min(5, state.room.settings.autoDjMinQueue ?? 1));
       if (
         state.room.status !== "ACTIVE" ||
         (!force && !state.room.settings.autoDjEnabled) ||
-        state.queue.length > 0
+        (!force && state.queue.length >= latestMinQueue)
       ) {
         return null;
       }
@@ -1643,6 +1658,19 @@ export class RoomStore {
       const sanitized: Partial<RoomSettings> = { ...updates.settings };
       if (sanitized.venueName !== undefined) {
         sanitized.venueName = sanitized.venueName.trim().slice(0, 60);
+      }
+      if (sanitized.autoDjLanguage !== undefined) {
+        sanitized.autoDjLanguage = sanitized.autoDjLanguage.trim().slice(0, 120);
+      }
+      if (sanitized.autoDjGenre !== undefined) {
+        sanitized.autoDjGenre = sanitized.autoDjGenre.trim().slice(0, 120);
+      }
+      if (sanitized.autoDjArtists !== undefined) {
+        sanitized.autoDjArtists = sanitized.autoDjArtists.trim().slice(0, 160);
+      }
+      if (sanitized.autoDjMinQueue !== undefined) {
+        const n = Math.round(Number(sanitized.autoDjMinQueue));
+        sanitized.autoDjMinQueue = Number.isFinite(n) ? Math.max(1, Math.min(5, n)) : 1;
       }
       if (sanitized.venueTagline !== undefined) {
         sanitized.venueTagline = sanitized.venueTagline.trim().slice(0, 90);

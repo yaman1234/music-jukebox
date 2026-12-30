@@ -210,14 +210,18 @@ describe("RoomStore core logic", () => {
   it("supports private room passcodes, mood presets, dedications, co-host/transfer, mystery mode, and Auto-DJ", async () => {
     const { room, host, hostToken } = store.createRoom("Private Party", "Host", {
       passcode: "1234",
-      moodPresetId: "road-trip",
+      moodPresetId: "90s-rock",
     });
     expect(room.hasPasscode).toBe(true);
 
-    // Mood preset pre-seeded Now Playing + Up Next tracks
+    // Mood preset pre-seeded Now Playing + Up Next tracks and synced Auto-DJ preferences
     const initialState = store.getRoom(room.code)!;
     expect(initialState.playback.nowPlaying).not.toBeNull();
     expect(initialState.queue.length).toBeGreaterThanOrEqual(2);
+    expect(initialState.room.settings.autoDjEnabled).toBe(true);
+    expect(initialState.room.settings.autoDjLanguage).toBe("English");
+    expect(initialState.room.settings.autoDjGenre).toBe("Rock");
+    expect(initialState.room.settings.autoDjArtists).toContain("Nirvana");
 
     // Host joins with token (no passcode needed)
     expect("error" in store.joinRoom(room.code, "Host", hostToken)).toBe(false);
@@ -662,5 +666,26 @@ describe("RoomStore core logic", () => {
       settings: { venueLogoUrl: "javascript:evil()" },
     });
     expect("error" in badLogo).toBe(true);
+
+    // Auto-DJ Preferences (Language, Genre, Artists, Buffer) persist & trim cleanly
+    const autoDjPrefRes = store.updateSettings(room.code, barista.id, {
+      settings: {
+        autoDjEnabled: true,
+        autoDjLanguage: "  Nepali  ",
+        autoDjGenre: " Acoustic ",
+        autoDjArtists: " Sabin Rai, Sajjan Raj Vaidya ",
+        autoDjMinQueue: 3,
+      },
+    });
+    expect("error" in autoDjPrefRes).toBe(false);
+    const djSettings = store.getRoom(room.code)?.room.settings;
+    expect(djSettings?.autoDjLanguage).toBe("Nepali");
+    expect(djSettings?.autoDjGenre).toBe("Acoustic");
+    expect(djSettings?.autoDjArtists).toBe("Sabin Rai, Sajjan Raj Vaidya");
+    expect(djSettings?.autoDjMinQueue).toBe(3);
+
+    // Force-triggering Auto-DJ works even when queue already has songs
+    const forcedAutoDj = await store.fillWithAutoDj(room.code, { force: true });
+    expect(forcedAutoDj?.added.length).toBeGreaterThan(0);
   });
 });

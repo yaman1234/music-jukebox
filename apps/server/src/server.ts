@@ -513,7 +513,7 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
         ack({ ok: false, error: "Queue is currently locked by the host" });
         return;
       }
-      if (state.queue.length > 0) {
+      if (!isMod && state.queue.length > 0) {
         ack({ ok: false, error: "Queue already has upcoming songs" });
         return;
       }

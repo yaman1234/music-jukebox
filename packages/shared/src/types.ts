@@ -22,6 +22,10 @@ export interface RoomSettings {
   queueLocked: boolean;
   sponsorBlockEnabled: boolean;
   autoDjEnabled: boolean;
+  autoDjLanguage?: string;
+  autoDjGenre?: string;
+  autoDjArtists?: string;
+  autoDjMinQueue?: number;
   mysteryMode: boolean;
   keepActive: boolean;
   keepPlayingWhenEmpty: boolean;

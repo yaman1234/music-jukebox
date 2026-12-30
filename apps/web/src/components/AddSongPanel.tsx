@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ListMusic, Loader2, Lock, MessageSquareHeart, Plus, Search, X } from "lucide-react";
+import { Check, ListMusic, Loader2, Lock, MessageSquareHeart, Plus, Search, X } from "lucide-react";
 import {
   extractYouTubePlaylistId,
   extractYouTubeVideoId,
@@ -16,6 +16,8 @@ interface AddSongPanelProps {
   disabled: boolean;
   lockedForGuest: boolean;
   adding: boolean;
+  nowPlayingVideoId?: string | null;
+  queuedVideoIds?: Set<string>;
   onAddSong: (payload: {
     urlOrId: string;
     title?: string;
@@ -31,6 +33,8 @@ export function AddSongPanel({
   disabled,
   lockedForGuest,
   adding,
+  nowPlayingVideoId,
+  queuedVideoIds,
   onAddSong,
   onImportPlaylist,
 }: AddSongPanelProps) {
@@ -40,6 +44,7 @@ export function AddSongPanel({
   const [showDedication, setShowDedication] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [results, setResults] = useState<YouTubeSearchResult[]>([]);
+  const [addedIds, setAddedIds] = useState<Set<string>>(() => new Set());
   const [searching, setSearching] = useState(false);
   const [searchNotice, setSearchNotice] = useState<string | null>(null);
 
@@ -87,6 +92,7 @@ export function AddSongPanel({
           error?: string;
         };
         setResults(data.results ?? []);
+        setAddedIds(new Set());
         if (data.error) {
           setSearchNotice(data.error);
         } else if ((data.results ?? []).length === 0) {
@@ -141,7 +147,14 @@ export function AddSongPanel({
   }
 
   function handleSelectResult(item: YouTubeSearchResult) {
-    if (disabled) return;
+    if (
+      disabled ||
+      addedIds.has(item.videoId) ||
+      item.videoId === nowPlayingVideoId ||
+      queuedVideoIds?.has(item.videoId)
+    ) {
+      return;
+    }
     onAddSong({
       urlOrId: item.videoId,
       title: item.title,
@@ -149,11 +162,37 @@ export function AddSongPanel({
       durationSec: item.durationSec,
       dedication: dedication.trim() || undefined,
     });
-    setInput("");
+    setAddedIds((prev) => {
+      const next = new Set(prev);
+      next.add(item.videoId);
+      return next;
+    });
     setDedication("");
     setShowDedication(false);
-    setResults([]);
-    setSearchNotice(null);
+  }
+
+  function handleBatchAddTop(count: number) {
+    if (disabled || !isAdmin) return;
+    const eligible = results
+      .filter(
+        (item) =>
+          !addedIds.has(item.videoId) &&
+          item.videoId !== nowPlayingVideoId &&
+          !queuedVideoIds?.has(item.videoId)
+      )
+      .slice(0, count);
+    if (eligible.length === 0) return;
+    const newlyAdded = new Set(addedIds);
+    for (const item of eligible) {
+      onAddSong({
+        urlOrId: item.videoId,
+        title: item.title,
+        channelName: item.channelName,
+        durationSec: item.durationSec,
+      });
+      newlyAdded.add(item.videoId);
+    }
+    setAddedIds(newlyAdded);
   }
 
   if (lockedForGuest) {
@@ -188,7 +227,9 @@ export function AddSongPanel({
               onClick={() => {
                 setInput("");
                 setResults([]);
+                setAddedIds(new Set());
                 setSearchNotice(null);
+                setDropdownOpen(false);
               }}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 hover:text-zinc-200"
               aria-label="Clear input"
@@ -255,42 +296,101 @@ export function AddSongPanel({
           )}
 
           {results.length > 0 && (
-            <ul className="max-h-[420px] divide-y divide-zinc-800/90 overflow-y-auto">
-              {results.map((item) => (
-                <li
-                  key={item.videoId}
-                  className="flex items-start gap-2.5 p-2.5 transition hover:bg-zinc-800/70 sm:items-center sm:gap-3"
-                >
-                  <img
-                    src={item.thumbnailUrl}
-                    alt={item.title}
-                    loading="lazy"
-                    decoding="async"
-                    className="h-12 w-20 shrink-0 rounded-lg object-cover sm:h-11"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="break-words text-sm font-medium leading-snug text-zinc-100">
-                      {item.title}
-                    </p>
-                    <p className="mt-0.5 truncate text-xs text-zinc-400">
-                      {item.channelName}
-                      {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""}
-                    </p>
-                  </div>
+            <>
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-800/90 bg-zinc-900/80 px-3 py-1.5 text-[11px] text-zinc-400">
+                <span className="truncate">
+                  {results.length} results · tap <strong className="text-zinc-200">+ Queue</strong> to add multiple
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => handleBatchAddTop(5)}
+                      disabled={
+                        adding ||
+                        results.every(
+                          (r) =>
+                            addedIds.has(r.videoId) ||
+                            r.videoId === nowPlayingVideoId ||
+                            queuedVideoIds?.has(r.videoId)
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-md bg-violet-600/20 px-2 py-0.5 text-[11px] font-semibold text-violet-300 ring-1 ring-violet-500/30 transition hover:bg-violet-600 hover:text-white disabled:opacity-40"
+                      title="Queue top 5 available results at once"
+                    >
+                      <Plus className="h-3 w-3" /> Top 5
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      handleSelectResult(item);
-                      setDropdownOpen(false);
-                    }}
-                    disabled={adding}
-                    className="flex shrink-0 items-center gap-1 rounded-lg bg-violet-600/20 px-2.5 py-1.5 text-xs font-semibold text-violet-300 ring-1 ring-violet-500/30 transition hover:bg-violet-600 hover:text-white disabled:opacity-50 sm:px-3"
+                    onClick={() => setDropdownOpen(false)}
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
                   >
-                    <Plus className="h-3.5 w-3.5" /> Queue
+                    <span>Done</span>
+                    <X className="h-3 w-3" />
                   </button>
-                </li>
-              ))}
-            </ul>
+                </div>
+              </div>
+              <ul className="max-h-[420px] divide-y divide-zinc-800/90 overflow-y-auto">
+                {results.map((item) => {
+                  const isPlayingNow = item.videoId === nowPlayingVideoId;
+                  const isInQueue = Boolean(queuedVideoIds?.has(item.videoId));
+                  const isAdded = addedIds.has(item.videoId);
+                  const isBlocked = isPlayingNow || isInQueue || isAdded;
+                  return (
+                    <li
+                      key={item.videoId}
+                      className="flex items-start gap-2.5 p-2.5 transition hover:bg-zinc-800/70 sm:items-center sm:gap-3"
+                    >
+                      <img
+                        src={item.thumbnailUrl}
+                        alt={item.title}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-12 w-20 shrink-0 rounded-lg object-cover sm:h-11"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words text-sm font-medium leading-snug text-zinc-100">
+                          {item.title}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-zinc-400">
+                          {item.channelName}
+                          {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectResult(item)}
+                        disabled={adding || isBlocked}
+                        className={`flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ring-1 transition sm:px-3 ${
+                          isPlayingNow
+                            ? "bg-violet-500/20 text-violet-200 ring-violet-500/40"
+                            : isInQueue || isAdded
+                              ? "bg-emerald-500/20 text-emerald-300 ring-emerald-500/40"
+                              : "bg-violet-600/20 text-violet-300 ring-violet-500/30 hover:bg-violet-600 hover:text-white disabled:opacity-50"
+                        }`}
+                      >
+                        {isPlayingNow ? (
+                          <span>Playing</span>
+                        ) : isInQueue ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" /> In Queue
+                          </>
+                        ) : isAdded ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" /> Added
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="h-3.5 w-3.5" /> Queue
+                          </>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
         </div>
       )}

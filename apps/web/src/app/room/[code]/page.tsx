@@ -60,6 +60,9 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  AUTO_DJ_GENRES,
+  AUTO_DJ_LANGUAGES,
+  AUTO_DJ_MOOD_CHIPS,
   formatDuration,
   type ClientToServerEvents,
   type PlaybackMode,
@@ -189,6 +192,10 @@ export default function RoomPage() {
   const [staffPinInput, setStaffPinInput] = useState("");
   const [staffAuthError, setStaffAuthError] = useState<string | null>(null);
   const [staffAuthLoading, setStaffAuthLoading] = useState(false);
+  const [autoDjLangDraft, setAutoDjLangDraft] = useState("");
+  const [autoDjGenreDraft, setAutoDjGenreDraft] = useState("");
+  const [autoDjArtistsDraft, setAutoDjArtistsDraft] = useState("");
+  const [autoDjPrefsSaved, setAutoDjPrefsSaved] = useState(false);
 
   const showTransientNotice = useCallback((message: string) => {
     setNotice(message);
@@ -445,6 +452,14 @@ export default function RoomPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [showSettings, cinemaMode, showStaffModal, showVenueStudio]);
+
+  useEffect(() => {
+    if (!showSettings || !snapshot) return;
+    setAutoDjLangDraft(snapshot.room.settings.autoDjLanguage ?? "");
+    setAutoDjGenreDraft(snapshot.room.settings.autoDjGenre ?? "");
+    setAutoDjArtistsDraft(snapshot.room.settings.autoDjArtists ?? "");
+    setAutoDjPrefsSaved(false);
+  }, [showSettings]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleJoinWithNickname(e: React.FormEvent) {
     e.preventDefault();
@@ -1729,6 +1744,252 @@ export default function RoomPage() {
                 </label>
               </div>
 
+              {/* Auto-DJ Preferences (Language, Genre, Artists) */}
+              <div className="space-y-2.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <Bot className="h-3.5 w-3.5 text-violet-400" /> Auto-DJ Preferences
+                    </p>
+                    <p className="text-[10px] text-zinc-500">
+                      Steer Auto-DJ by mood, language, genre, or artists — automatically avoids skipped artists
+                    </p>
+                  </div>
+                  {(autoDjLangDraft || autoDjGenreDraft || autoDjArtistsDraft) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoDjLangDraft("");
+                        setAutoDjGenreDraft("");
+                        setAutoDjArtistsDraft("");
+                        handleUpdateSettings({
+                          settings: {
+                            autoDjLanguage: "",
+                            autoDjGenre: "",
+                            autoDjArtists: "",
+                          },
+                        });
+                      }}
+                      className="shrink-0 text-[11px] font-medium text-zinc-400 hover:text-zinc-200"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {/* 1-Tap Mood Presets (synced with Starter Mood Playlists) */}
+                <div className="flex flex-wrap gap-1.5">
+                  {AUTO_DJ_MOOD_CHIPS.map((preset) => {
+                    const isActive =
+                      autoDjLangDraft.trim().toLowerCase() ===
+                        preset.autoDj.language.toLowerCase() &&
+                      autoDjGenreDraft.trim().toLowerCase() ===
+                        preset.autoDj.genre.toLowerCase() &&
+                      autoDjArtistsDraft.trim().toLowerCase() ===
+                        preset.autoDj.artists.toLowerCase();
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setAutoDjLangDraft(preset.autoDj.language);
+                          setAutoDjGenreDraft(preset.autoDj.genre);
+                          setAutoDjArtistsDraft(preset.autoDj.artists);
+                          handleUpdateSettings({
+                            settings: {
+                              autoDjLanguage: preset.autoDj.language,
+                              autoDjGenre: preset.autoDj.genre,
+                              autoDjArtists: preset.autoDj.artists,
+                            },
+                          });
+                          setAutoDjPrefsSaved(true);
+                          setTimeout(() => setAutoDjPrefsSaved(false), 1800);
+                        }}
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                          isActive
+                            ? "border-violet-500 bg-violet-600/25 text-white"
+                            : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-violet-500/50 hover:bg-violet-500/15 hover:text-white"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1.5 text-[11px] text-zinc-400">
+                    <span>Languages (select multiple or type)</span>
+                    <div className="flex flex-wrap gap-1">
+                      {AUTO_DJ_LANGUAGES.map((lang) => {
+                        const tokens = autoDjLangDraft
+                          .split(",")
+                          .map((t) => t.trim())
+                          .filter(Boolean);
+                        const selected = tokens.some(
+                          (t) => t.toLowerCase() === lang.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={lang}
+                            type="button"
+                            onClick={() => {
+                              const next = selected
+                                ? tokens.filter((t) => t.toLowerCase() !== lang.toLowerCase())
+                                : [...tokens, lang];
+                              setAutoDjLangDraft(next.join(", "));
+                            }}
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                              selected
+                                ? "bg-violet-600 text-white"
+                                : "bg-zinc-900 text-zinc-400 ring-1 ring-zinc-800 hover:text-zinc-200"
+                            }`}
+                          >
+                            {lang}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      placeholder="Any (e.g. Nepali, Hindi, English)"
+                      value={autoDjLangDraft}
+                      onChange={(e) => setAutoDjLangDraft(e.target.value)}
+                      className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 text-[11px] text-zinc-400">
+                    <span>Genres (select multiple or type)</span>
+                    <div className="flex flex-wrap gap-1">
+                      {AUTO_DJ_GENRES.map((genre) => {
+                        const tokens = autoDjGenreDraft
+                          .split(",")
+                          .map((t) => t.trim())
+                          .filter(Boolean);
+                        const selected = tokens.some(
+                          (t) => t.toLowerCase() === genre.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={genre}
+                            type="button"
+                            onClick={() => {
+                              const next = selected
+                                ? tokens.filter((t) => t.toLowerCase() !== genre.toLowerCase())
+                                : [...tokens, genre];
+                              setAutoDjGenreDraft(next.join(", "));
+                            }}
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                              selected
+                                ? "bg-violet-600 text-white"
+                                : "bg-zinc-900 text-zinc-400 ring-1 ring-zinc-800 hover:text-zinc-200"
+                            }`}
+                          >
+                            {genre}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      placeholder="Any (e.g. Acoustic, Pop, Lo-Fi)"
+                      value={autoDjGenreDraft}
+                      onChange={(e) => setAutoDjGenreDraft(e.target.value)}
+                      className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
+                    />
+                  </div>
+
+                  <label className="flex flex-col gap-1 text-[11px] text-zinc-400 sm:col-span-2">
+                    <span>Preferred Artists (comma-separated)</span>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        maxLength={160}
+                        placeholder="e.g. Sabin Rai, Sajjan Raj Vaidya, Bipul Chettri"
+                        value={autoDjArtistsDraft}
+                        onChange={(e) => setAutoDjArtistsDraft(e.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleUpdateSettings({
+                            settings: {
+                              autoDjLanguage: autoDjLangDraft.trim(),
+                              autoDjGenre: autoDjGenreDraft.trim(),
+                              autoDjArtists: autoDjArtistsDraft.trim(),
+                            },
+                          });
+                          setAutoDjPrefsSaved(true);
+                          setTimeout(() => setAutoDjPrefsSaved(false), 2000);
+                        }}
+                        className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-500"
+                      >
+                        {autoDjPrefsSaved ? "Saved ✓" : "Save"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={triggeringAutoDj}
+                        onClick={() => {
+                          handleUpdateSettings({
+                            settings: {
+                              autoDjLanguage: autoDjLangDraft.trim(),
+                              autoDjGenre: autoDjGenreDraft.trim(),
+                              autoDjArtists: autoDjArtistsDraft.trim(),
+                            },
+                          });
+                          setTimeout(() => handleTriggerAutoDj(), 150);
+                        }}
+                        className="flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/40 transition hover:bg-emerald-500 hover:text-zinc-950 disabled:opacity-40"
+                        title="Save preferences and queue 2 Auto-DJ tracks immediately"
+                      >
+                        {triggeringAutoDj ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Bot className="h-3.5 w-3.5" />
+                        )}
+                        <span>Queue 2 Now</span>
+                      </button>
+                    </div>
+                  </label>
+                </div>
+
+                {/* Keep Up Next Populated (Buffer Mode) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-2">
+                  <span className="text-[11px] text-zinc-400">
+                    Auto-fill trigger (keeps TV Up Next full):
+                  </span>
+                  <div className="flex rounded-lg bg-zinc-900 p-0.5 ring-1 ring-zinc-800">
+                    {[
+                      { value: 1, label: "When empty" },
+                      { value: 2, label: "Keep 2" },
+                      { value: 3, label: "Keep 3" },
+                    ].map((opt) => {
+                      const active = (settings.autoDjMinQueue ?? 1) === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() =>
+                            handleUpdateSettings({ settings: { autoDjMinQueue: opt.value } })
+                          }
+                          className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                            active
+                              ? "bg-violet-600 text-white"
+                              : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
               {/* Venue Branding Studio Launcher */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/30 bg-violet-500/10 p-3">
                 <div className="min-w-0">
@@ -2161,6 +2422,13 @@ export default function RoomPage() {
             disabled={settings.queueLocked && !isModerator}
             lockedForGuest={settings.queueLocked && !isModerator}
             adding={adding}
+            nowPlayingVideoId={nowPlaying?.youtubeVideoId ?? null}
+            queuedVideoIds={
+              new Set([
+                ...snapshot.queue.map((q) => q.youtubeVideoId),
+                ...pendingQueue.map((p) => p.youtubeVideoId),
+              ])
+            }
             onAddSong={handleAddSong}
             onImportPlaylist={handleImportPlaylist}
           />
