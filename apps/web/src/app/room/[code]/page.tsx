@@ -186,11 +186,11 @@ function TagInput({
   };
 
   return (
-    <div className="flex flex-col gap-1.5 text-[11px] text-zinc-400">
+    <div className="flex flex-col gap-1 text-[11px] text-zinc-400">
       <span className="font-semibold text-zinc-300">{label}</span>
 
       {/* Selected Tags + Inline Tag Creator */}
-      <div className="flex min-h-[38px] flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 focus-within:border-violet-500">
+      <div className="flex min-h-[34px] flex-wrap items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-950 px-2 py-1 focus-within:border-violet-500">
         {tags.map((tag) => (
           <span
             key={tag}
@@ -2479,8 +2479,8 @@ export default function RoomPage() {
               variant="sidebar"
             />
           ) : rightTab === "autodj" ? (
-            <section className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
-              <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
+            <section className="max-h-[calc(100dvh-205px)] space-y-2.5 overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3 pr-2.5">
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-2">
                 <div>
                   <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-300">
                     <Bot className="h-4 w-4 text-violet-400" /> Auto-DJ Preferences
