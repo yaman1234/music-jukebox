@@ -348,6 +348,23 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       io.to(code).emit("room:participants", {
         participants: [...res.state.participants.values()],
       });
+      if (res.advancedOnReturn) {
+        io.to(code).emit("playback:updated", {
+          playback: store.getClientPlayback(res.state),
+          serverNowMs: Date.now(),
+        });
+        io.to(code).emit("queue:updated", {
+          queue: store.getClientQueue(res.state),
+          history: store.getClientHistory(res.state),
+        });
+        io.to(code).emit("skip:updated", { skipState: store.getSkipState(res.state) });
+        if (res.advancedOnReturn.mysteryReveal) {
+          io.to(code).emit("room:mystery_reveal", res.advancedOnReturn.mysteryReveal);
+        }
+        if (res.advancedOnReturn.needsAutoDj) {
+          triggerAutoDj(code);
+        }
+      }
       if (res.participant.nickname !== "TV Display") {
         emitActivity(code, `👋 ${res.participant.nickname} joined the room`);
       }
@@ -721,20 +738,27 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       io.to(code).emit("chat:message", { message: res.message });
     });
 
-    socket.on("playback:control", ({ roomCode, action, offsetSec }, ack) => {
+    socket.on("playback:control", ({ roomCode, action, offsetSec, queueItemId }, ack) => {
       if (!activeParticipantId) {
         ack({ ok: false, error: "Join the room first" });
         return;
       }
       const code = roomCode.toUpperCase();
       const prevTitle = store.getRoom(code)?.playback.nowPlaying?.title;
-      const res = store.controlPlayback(code, activeParticipantId, action, offsetSec);
+      const res = store.controlPlayback(
+        code,
+        activeParticipantId,
+        action,
+        offsetSec,
+        queueItemId
+      );
       if ("error" in res) {
         ack({ ok: false, error: res.error });
         return;
       }
 
       ack({ ok: true });
+      if (res.stale) return;
       io.to(code).emit("playback:updated", {
         playback: store.getClientPlayback(res.state),
         serverNowMs: Date.now(),

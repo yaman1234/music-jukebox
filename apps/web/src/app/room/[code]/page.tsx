@@ -883,16 +883,17 @@ export default function RoomPage() {
 
   function handlePlaybackControl(
     action: "play" | "pause" | "skip" | "seek" | "ended",
-    offsetSec?: number
+    offsetSec?: number,
+    queueItemId?: string
   ) {
-    socketRef.current?.emit("playback:control", { roomCode, action, offsetSec }, (res) => {
+    socketRef.current?.emit("playback:control", { roomCode, action, offsetSec, queueItemId }, (res) => {
       if (!res.ok && res.error) setStatusError(res.error);
     });
   }
 
   function handlePlayerError() {
     showTransientNotice("Video unavailable or restricted — skipping to next track.");
-    handlePlaybackControl("skip");
+    handlePlaybackControl("skip", undefined, snapshot?.playback.nowPlaying?.id);
   }
 
   function handleSponsorSkip(segment: SkipSegment) {
@@ -2195,13 +2196,27 @@ export default function RoomPage() {
                           sponsorBlockEnabled={settings.sponsorBlockEnabled}
                           smoothFadeEnabled={settings.smoothFadeEnabled}
                           muted={isMuted}
-                          onEnded={isAdmin ? () => handlePlaybackControl("ended") : undefined}
+                          onEnded={
+                            isAdmin
+                              ? () => handlePlaybackControl("ended", undefined, nowPlaying.id)
+                              : undefined
+                          }
                           onSkip={isAdmin ? () => handlePlaybackControl("skip") : undefined}
                           onError={isAdmin ? handlePlayerError : undefined}
                           onPlayStateChange={
                             isAdmin
                               ? (playing, currentTimeSec) =>
-                                  handlePlaybackControl(playing ? "play" : "pause", currentTimeSec)
+                                  handlePlaybackControl(
+                                    playing ? "play" : "pause",
+                                    currentTimeSec,
+                                    nowPlaying.id
+                                  )
+                              : undefined
+                          }
+                          onPositionReport={
+                            isAdmin
+                              ? (currentTimeSec) =>
+                                  handlePlaybackControl("seek", currentTimeSec, nowPlaying.id)
                               : undefined
                           }
                           onSponsorSkip={handleSponsorSkip}

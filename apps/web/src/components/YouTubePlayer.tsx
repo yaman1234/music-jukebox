@@ -108,6 +108,8 @@ interface YouTubePlayerProps {
   onSkip?: () => void;
   onError?: (code: number) => void;
   onPlayStateChange?: (playing: boolean, currentTimeSec: number) => void;
+  /** Host only: the real player position, sent when the server's clock has drifted from it */
+  onPositionReport?: (currentTimeSec: number) => void;
   onSponsorSkip?: (segment: SkipSegment) => void;
   onTimeUpdate?: (currentTimeSec: number) => void;
 }
@@ -134,6 +136,7 @@ export function YouTubePlayer({
   onSkip,
   onError,
   onPlayStateChange,
+  onPositionReport,
   onSponsorSkip,
   onTimeUpdate,
 }: YouTubePlayerProps) {
@@ -182,6 +185,7 @@ export function YouTubePlayer({
     onSkip,
     onError,
     onPlayStateChange,
+    onPositionReport,
     onSponsorSkip,
     onTimeUpdate,
   });
@@ -190,6 +194,7 @@ export function YouTubePlayer({
     onSkip,
     onError,
     onPlayStateChange,
+    onPositionReport,
     onSponsorSkip,
     onTimeUpdate,
   };
@@ -201,6 +206,42 @@ export function YouTubePlayer({
     if (!s.isPlaying) return Math.max(0, s.offsetSec);
     const approxServerNow = Date.now() + s.serverTimeOffsetMs;
     return Math.max(0, s.offsetSec + (approxServerNow - s.startedAtServerMs) / 1000);
+  };
+
+  // The room clock can run past the end of the video. YouTube answers a seek beyond the end by
+  // restarting from 0:00, so such a target must never be seeked to.
+  const isPastEnd = (targetSec: number) => {
+    const durationSec = playerRef.current?.getDuration?.() ?? 0;
+    return durationSec > 0 && targetSec >= durationSec - 0.5;
+  };
+
+  const seekToTarget = (targetSec: number) => {
+    if (!isPastEnd(targetSec)) playerRef.current?.seekTo(targetSec, true);
+  };
+
+  // Host: positions this player sent and whose server echo is still on its way
+  const pendingReportsRef = useRef<Array<{ sec: number; sentAtMs: number }>>([]);
+  // Host: drift that is only network delay, measured when our own report comes back
+  const baselineDriftRef = useRef(0);
+
+  const reportPlayState = (playing: boolean, currentTimeSec: number) => {
+    pendingReportsRef.current = [
+      ...pendingReportsRef.current.slice(-4),
+      { sec: currentTimeSec, sentAtMs: Date.now() },
+    ];
+    callbacksRef.current.onPlayStateChange?.(playing, currentTimeSec);
+  };
+
+  const reportPositionIfDrifted = () => {
+    if (!readyRef.current || !playerRef.current) return;
+    if (syncRef.current.mode !== "host" || !syncRef.current.isPlaying) return;
+    // One report at a time, but never get stuck if an echo was lost
+    if (pendingReportsRef.current.some((r) => Date.now() - r.sentAtMs < 10_000)) return;
+    const current = playerRef.current.getCurrentTime?.() ?? 0;
+    const drift = current - computeTargetSec();
+    if (Math.abs(drift - baselineDriftRef.current) <= 2) return;
+    pendingReportsRef.current = [{ sec: current, sentAtMs: Date.now() }];
+    callbacksRef.current.onPositionReport?.(current);
   };
 
   useEffect(() => {
@@ -237,14 +278,14 @@ export function YouTubePlayer({
               if (s.mode === "host") {
                 const target = computeTargetSec();
                 if (target > 1) {
-                  player.seekTo(target, true);
+                  seekToTarget(target);
                 }
                 if (s.muted) player.mute();
                 else player.unMute();
                 if (s.isPlaying) player.playVideo();
                 else player.pauseVideo();
               } else if (s.guestUnlocked) {
-                player.seekTo(computeTargetSec(), true);
+                seekToTarget(computeTargetSec());
                 if (s.muted) player.mute();
                 else player.unMute();
                 if (s.isPlaying) player.playVideo();
@@ -262,7 +303,7 @@ export function YouTubePlayer({
               } else if (state === YT.PlayerState.PLAYING) {
                 if (!lastRemoteIsPlayingRef.current) {
                   lastRemoteIsPlayingRef.current = true;
-                  callbacksRef.current.onPlayStateChange?.(true, event.target.getCurrentTime());
+                  reportPlayState(true, event.target.getCurrentTime());
                 }
               } else if (state === YT.PlayerState.PAUSED) {
                 // Ignore browser-induced pauses when tab is hidden, unloading, or unmounting
@@ -275,7 +316,7 @@ export function YouTubePlayer({
                 }
                 if (lastRemoteIsPlayingRef.current) {
                   lastRemoteIsPlayingRef.current = false;
-                  callbacksRef.current.onPlayStateChange?.(false, event.target.getCurrentTime());
+                  reportPlayState(false, event.target.getCurrentTime());
                 }
               }
             },
@@ -315,6 +356,8 @@ export function YouTubePlayer({
     if (currentVideoIdRef.current === videoId) return;
     currentVideoIdRef.current = videoId;
     lastSkippedSegmentKeyRef.current = null;
+    pendingReportsRef.current = [];
+    baselineDriftRef.current = 0;
     if (readyRef.current && playerRef.current) {
       const startSec = mode === "synced_guest" ? computeTargetSec() : 0;
       playerRef.current.loadVideoById(videoId, startSec);
@@ -334,17 +377,26 @@ export function YouTubePlayer({
     if (mode === "synced_guest" && !guestUnlocked) return;
 
     const current = playerRef.current.getCurrentTime?.() ?? 0;
-    if (mode === "host" && serverTimestampChanged && Math.abs(current - offsetSec) > 1.5) {
-      playerRef.current.seekTo(offsetSec, true);
+    if (mode === "host" && serverTimestampChanged) {
+      const echoIdx = pendingReportsRef.current.findIndex((r) => Math.abs(r.sec - offsetSec) < 0.01);
+      if (echoIdx !== -1) {
+        // Our own report coming back: this player already moved on while it was in transit
+        pendingReportsRef.current = pendingReportsRef.current.slice(echoIdx + 1);
+        baselineDriftRef.current = isPlaying ? current - computeTargetSec() : 0;
+      } else {
+        pendingReportsRef.current = [];
+        baselineDriftRef.current = 0;
+        if (Math.abs(current - offsetSec) > 1.5) seekToTarget(offsetSec);
+      }
     }
 
     const state = playerRef.current.getPlayerState?.();
     if (isPlaying) {
       if (mode === "synced_guest") {
         const target = computeTargetSec();
-        if (Math.abs(current - target) > 1.5) {
-          playerRef.current.seekTo(target, true);
-        }
+        if (Math.abs(current - target) > 1.5) seekToTarget(target);
+        // Already finished here: wait for the next track instead of replaying this one
+        if (state === 0 && isPastEnd(target)) return;
       }
       if (state !== 1) playerRef.current.playVideo();
     } else if (state === 1) {
@@ -526,13 +578,14 @@ export function YouTubePlayer({
         if (s.mode === "synced_guest") {
           const target = computeTargetSec();
           const current = playerRef.current.getCurrentTime?.() ?? 0;
-          if (Math.abs(current - target) > 2.5) {
-            playerRef.current.seekTo(target, true);
-          }
+          if (Math.abs(current - target) > 2.5) seekToTarget(target);
+          if (playerRef.current.getPlayerState?.() === 0 && isPastEnd(target)) return;
         }
         if (playerRef.current.getPlayerState?.() !== 1) {
           playerRef.current.playVideo();
         }
+        // The browser may have stopped the music while hidden; tell the room where we really are
+        reportPositionIfDrifted();
       }
     };
 
@@ -573,7 +626,7 @@ export function YouTubePlayer({
       if (!readyRef.current || !playerRef.current) return;
       playerRef.current.playVideo();
       if (syncRef.current.mode === "host") {
-        callbacksRef.current.onPlayStateChange?.(true, playerRef.current.getCurrentTime?.() ?? 0);
+        reportPlayState(true, playerRef.current.getCurrentTime?.() ?? 0);
       }
     });
 
@@ -581,7 +634,7 @@ export function YouTubePlayer({
       if (!readyRef.current || !playerRef.current) return;
       playerRef.current.pauseVideo();
       if (syncRef.current.mode === "host") {
-        callbacksRef.current.onPlayStateChange?.(false, playerRef.current.getCurrentTime?.() ?? 0);
+        reportPlayState(false, playerRef.current.getCurrentTime?.() ?? 0);
       }
     });
 
@@ -607,13 +660,22 @@ export function YouTubePlayer({
       if (!readyRef.current || !playerRef.current || !syncRef.current.isPlaying) return;
       const target = computeTargetSec();
       const current = playerRef.current.getCurrentTime?.() ?? 0;
-      if (Math.abs(current - target) > 1.5) {
-        playerRef.current.seekTo(target, true);
-      }
+      if (Math.abs(current - target) > 1.5) seekToTarget(target);
     }, 5000);
 
     return () => clearInterval(timer);
   }, [mode, guestUnlocked]);
+
+  // Host heartbeat: keep the room clock on the real player (buffering, ads, scrubbing, trims)
+  useEffect(() => {
+    if (mode !== "host") return;
+
+    const timer = setInterval(() => {
+      if (playerRef.current?.getPlayerState?.() === 1) reportPositionIfDrifted();
+    }, 5000);
+
+    return () => clearInterval(timer);
+  }, [mode]);
 
   function handleGuestUnlock() {
     setGuestUnlocked(true);
@@ -623,7 +685,7 @@ export function YouTubePlayer({
       } else {
         playerRef.current.unMute();
       }
-      playerRef.current.seekTo(computeTargetSec(), true);
+      seekToTarget(computeTargetSec());
       if (isPlaying) {
         playerRef.current.playVideo();
       }

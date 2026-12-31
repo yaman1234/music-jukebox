@@ -689,3 +689,77 @@ describe("RoomStore core logic", () => {
     expect(forcedAutoDj?.added.length).toBeGreaterThan(0);
   });
 });
+
+describe("Playback position never runs past the end of the track", () => {
+  const TRACK_SEC = 200;
+  let store: RoomStore;
+
+  beforeEach(() => {
+    store = new RoomStore();
+  });
+
+  async function setup() {
+    const { room, host, hostToken } = store.createRoom("Overrun", "Host");
+    store.joinRoom(room.code, "Host", hostToken);
+    await store.addSong(room.code, host.id, "AAAAAAAAAAA");
+    await store.addSong(room.code, host.id, "BBBBBBBBBBB");
+    const state = store.getRoom(room.code)!;
+    const runClock = (sec: number) => {
+      state.playback.startedAtServerMs = Date.now() - sec * 1000;
+    };
+    return { code: room.code, host, hostToken, state, runClock };
+  }
+
+  it("clamps the saved position when the host drops, then moves on (still paused) on return", async () => {
+    const { code, host, hostToken, state, runClock } = await setup();
+    runClock(500);
+    store.setDisconnected(code, host.id);
+    expect(state.playback.offsetSec).toBe(TRACK_SEC);
+
+    const back = store.joinRoom(code, "Host", hostToken);
+    expect("error" in back ? null : back.advancedOnReturn).toBeTruthy();
+    expect(state.playback.nowPlaying?.youtubeVideoId).toBe("BBBBBBBBBBB");
+    expect(state.playback.offsetSec).toBe(0);
+    expect(state.playback.isPlaying).toBe(false);
+  });
+
+  it("keeps the position when the host returns mid-track", async () => {
+    const { code, host, hostToken, state, runClock } = await setup();
+    runClock(60);
+    store.setDisconnected(code, host.id);
+    const back = store.joinRoom(code, "Host", hostToken);
+    expect("error" in back ? null : back.advancedOnReturn).toBeUndefined();
+    expect(state.playback.nowPlaying?.youtubeVideoId).toBe("AAAAAAAAAAA");
+    expect(state.playback.offsetSec).toBeCloseTo(60, 0);
+  });
+
+  it("does not cut off a track when a second host tab or a guest joins", async () => {
+    const { code, hostToken, state, runClock } = await setup();
+    runClock(500);
+    store.joinRoom(code, "Host", hostToken);
+    store.joinRoom(code, "Guest");
+    expect(state.playback.nowPlaying?.youtubeVideoId).toBe("AAAAAAAAAAA");
+  });
+
+  it("clamps pause and seek, and moves on when resuming a finished track", async () => {
+    const { code, host, state, runClock } = await setup();
+    store.controlPlayback(code, host.id, "seek", 9999);
+    expect(state.playback.offsetSec).toBe(TRACK_SEC);
+    store.controlPlayback(code, host.id, "seek", 0);
+    runClock(500);
+    store.controlPlayback(code, host.id, "pause");
+    expect(state.playback.offsetSec).toBe(TRACK_SEC);
+    store.controlPlayback(code, host.id, "play");
+    expect(state.playback.nowPlaying?.youtubeVideoId).toBe("BBBBBBBBBBB");
+    expect(state.playback.offsetSec).toBe(0);
+  });
+
+  it("ignores player messages about a track that is no longer playing", async () => {
+    const { code, host, state } = await setup();
+    const firstId = state.playback.nowPlaying!.id;
+    store.controlPlayback(code, host.id, "ended", undefined, firstId);
+    const late = store.controlPlayback(code, host.id, "ended", undefined, firstId);
+    expect("error" in late ? null : late.stale).toBe(true);
+    expect(state.playback.nowPlaying?.youtubeVideoId).toBe("BBBBBBBBBBB");
+  });
+});

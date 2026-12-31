@@ -43,6 +43,8 @@ export interface PlaybackControlPayload {
   roomCode: string;
   action: "play" | "pause" | "skip" | "seek" | "ended";
   offsetSec?: number;
+  /** Track the sender was acting on; the server ignores the action if that track is no longer playing */
+  queueItemId?: string;
 }
 
 export interface SkipVotePayload {

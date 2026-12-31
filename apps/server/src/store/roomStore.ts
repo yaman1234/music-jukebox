@@ -39,6 +39,29 @@ function isModerator(participant: Participant | undefined): boolean {
   return participant?.role === "ADMIN" || participant?.role === "CO_HOST";
 }
 
+interface ReturnAdvance {
+  mysteryReveal?: { trackTitle: string; addedByNickname: string; bonusKarma: number };
+  needsAutoDj: boolean;
+}
+
+/** Limits a position to the track length (when the length is known). */
+function clampToTrack(playback: PlaybackState, positionSec: number): number {
+  const durationSec = playback.nowPlaying?.durationSec ?? 0;
+  const position = Math.max(0, positionSec);
+  return durationSec > 0 ? Math.min(position, durationSec) : position;
+}
+
+/** Wall-clock estimate of the current position, never past the end of the track. */
+function currentPositionSec(playback: PlaybackState, nowMs: number): number {
+  const elapsedSec = playback.isPlaying ? (nowMs - playback.startedAtServerMs) / 1000 : 0;
+  return clampToTrack(playback, playback.offsetSec + elapsedSec);
+}
+
+function hasReachedEnd(playback: PlaybackState, nowMs: number): boolean {
+  const durationSec = playback.nowPlaying?.durationSec ?? 0;
+  return durationSec > 0 && currentPositionSec(playback, nowMs) >= durationSec;
+}
+
 interface InternalRoomState {
   room: Room;
   passcodeHash?: string;
@@ -339,6 +362,8 @@ export class RoomStore {
         guestToken: string;
         autoClaimedHost?: boolean;
         reclaimedHost?: boolean;
+        /** Set when the track had already run out while no host was connected */
+        advancedOnReturn?: ReturnAdvance;
       }
     | { error: string } {
     const state = this.getRoom(code);
@@ -346,6 +371,9 @@ export class RoomStore {
     if (state.room.status === "ENDED") return { error: "This room has already ended" };
 
     const cleanNick = nickname.trim().slice(0, 32);
+    const hadConnectedHost = [...state.participants.values()].some(
+      (p) => p.role === "ADMIN" && p.isConnected
+    );
 
     const promoteToHost = (participant: Participant, tokenHash: string) => {
       // Guarantee at most one ADMIN in the room
@@ -413,12 +441,16 @@ export class RoomStore {
             ? false
             : maybeAutoClaimHost(existing, existingHash);
           this.db?.saveParticipant(existing, existingHash);
+          const advancedOnReturn = hadConnectedHost
+            ? undefined
+            : this.advanceIfFinishedWhileAway(state, existing);
           return {
             state,
             participant: existing,
             guestToken: existingToken,
             autoClaimedHost,
             reclaimedHost,
+            advancedOnReturn,
           };
         }
       }
@@ -455,7 +487,26 @@ export class RoomStore {
 
     const autoClaimedHost = maybeAutoClaimHost(participant, guestTokenHash);
     this.db?.saveParticipant(participant, guestTokenHash);
-    return { state, participant, guestToken, autoClaimedHost };
+    const advancedOnReturn = hadConnectedHost
+      ? undefined
+      : this.advanceIfFinishedWhileAway(state, participant);
+    return { state, participant, guestToken, autoClaimedHost, advancedOnReturn };
+  }
+
+  /**
+   * With no host connected nobody reports "ended", so the clock can run past the track.
+   * Move on when a host is back, keeping the room paused if it was paused.
+   */
+  private advanceIfFinishedWhileAway(
+    state: InternalRoomState,
+    participant: Participant
+  ): ReturnAdvance | undefined {
+    if (participant.role !== "ADMIN" || !hasReachedEnd(state.playback, Date.now())) return undefined;
+    const wasPlaying = state.playback.isPlaying;
+    const res = this.advanceToNext(state.room.code, "PLAYED");
+    if ("error" in res) return undefined;
+    if (!wasPlaying) state.playback.isPlaying = false;
+    return { mysteryReveal: res.mysteryReveal, needsAutoDj: res.needsAutoDj };
   }
 
   setDisconnected(
@@ -499,8 +550,7 @@ export class RoomStore {
         state.room.playbackMode === "HOST_ONLY" &&
         !state.room.settings.keepPlayingWhenEmpty
       ) {
-        state.playback.offsetSec =
-          state.playback.offsetSec + (nowMs - state.playback.startedAtServerMs) / 1000;
+        state.playback.offsetSec = currentPositionSec(state.playback, nowMs);
         state.playback.isPlaying = false;
         state.playback.startedAtServerMs = nowMs;
         playbackPaused = true;
@@ -1435,9 +1485,12 @@ export class RoomStore {
     code: string,
     participantId: string,
     action: "play" | "pause" | "skip" | "seek" | "ended",
-    offsetSec?: number
+    offsetSec?: number,
+    queueItemId?: string
   ): {
     state: InternalRoomState;
+    /** True when the action referred to a track that is no longer playing and was ignored */
+    stale?: boolean;
     mysteryReveal?: { trackTitle: string; addedByNickname: string; bonusKarma: number };
     needsAutoDj?: boolean;
   } | { error: string } {
@@ -1448,30 +1501,34 @@ export class RoomStore {
       return { error: "Only the host or co-host can control playback" };
     }
 
+    if (queueItemId && queueItemId !== state.playback.nowPlaying?.id) {
+      return { state, stale: true };
+    }
+
     if (action === "skip") return this.advanceToNext(code, "SKIPPED");
     if (action === "ended") return this.advanceToNext(code, "PLAYED");
 
     const nowMs = Date.now();
-    const currentPos = state.playback.isPlaying
-      ? state.playback.offsetSec + (nowMs - state.playback.startedAtServerMs) / 1000
-      : state.playback.offsetSec;
+    const requestedPos =
+      typeof offsetSec === "number" && Number.isFinite(offsetSec)
+        ? clampToTrack(state.playback, offsetSec)
+        : undefined;
+    const position = requestedPos ?? currentPositionSec(state.playback, nowMs);
 
     if (action === "pause") {
       state.playback.isPlaying = false;
-      state.playback.offsetSec =
-        typeof offsetSec === "number" && Number.isFinite(offsetSec)
-          ? Math.max(0, offsetSec)
-          : currentPos;
+      state.playback.offsetSec = position;
       state.playback.startedAtServerMs = nowMs;
     } else if (action === "play") {
+      // Resuming a track that already ran out: move on instead of playing past its end
+      if (requestedPos === undefined && hasReachedEnd(state.playback, nowMs)) {
+        return this.advanceToNext(code, "PLAYED");
+      }
       state.playback.isPlaying = true;
-      state.playback.offsetSec =
-        typeof offsetSec === "number" && Number.isFinite(offsetSec)
-          ? Math.max(0, offsetSec)
-          : currentPos;
+      state.playback.offsetSec = position;
       state.playback.startedAtServerMs = nowMs;
-    } else if (action === "seek" && typeof offsetSec === "number" && Number.isFinite(offsetSec)) {
-      state.playback.offsetSec = Math.max(0, offsetSec);
+    } else if (action === "seek" && requestedPos !== undefined) {
+      state.playback.offsetSec = requestedPos;
       state.playback.startedAtServerMs = nowMs;
     }
 
