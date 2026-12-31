@@ -43,6 +43,94 @@ export interface VideoDetails {
 
 const searchCache = new TtlCache<YouTubeSearchResult[]>();
 const videoCache = new TtlCache<VideoDetails>();
+let apiQuotaCooldownUntilMs = 0;
+
+function parseDurationText(text: string | undefined): number {
+  if (!text) return 0;
+  const parts = text.trim().split(":").map(Number);
+  if (parts.some((n) => !Number.isFinite(n))) return 0;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return 0;
+}
+
+/**
+ * Zero-quota fallback search that parses public YouTube search results (`ytInitialData`)
+ * when YouTube Data API v3 returns 429/403 (quota exceeded / rate limited) or is unconfigured.
+ */
+async function searchYouTubeWebFallback(query: string, maxResults = 15): Promise<YouTubeSearchResult[]> {
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+      }
+    );
+    if (!res.ok) return [];
+    const html = await res.text();
+
+    const marker = "var ytInitialData = ";
+    const startIdx = html.indexOf(marker);
+    if (startIdx === -1) return [];
+    const jsonStart = startIdx + marker.length;
+    const endIdx = html.indexOf(";</script>", jsonStart);
+    if (endIdx === -1) return [];
+
+    const data = JSON.parse(html.slice(jsonStart, endIdx)) as Record<string, unknown>;
+    const results: YouTubeSearchResult[] = [];
+    const seen = new Set<string>();
+
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== "object" || results.length >= maxResults) return;
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          walk(item);
+          if (results.length >= maxResults) return;
+        }
+        return;
+      }
+      const obj = node as Record<string, unknown>;
+      if (obj.videoRenderer && typeof obj.videoRenderer === "object") {
+        const vr = obj.videoRenderer as Record<string, unknown>;
+        const videoId = typeof vr.videoId === "string" ? vr.videoId : "";
+        const lengthObj = vr.lengthText as { simpleText?: string } | undefined;
+        // Skip livestreams (no lengthText) and duplicates
+        if (videoId && lengthObj?.simpleText && !seen.has(videoId)) {
+          seen.add(videoId);
+          const titleObj = vr.title as { runs?: Array<{ text?: string }>; simpleText?: string } | undefined;
+          const title =
+            titleObj?.runs?.map((r) => r.text ?? "").join("") ||
+            titleObj?.simpleText ||
+            `YouTube Track (${videoId})`;
+          const ownerObj = vr.ownerText as { runs?: Array<{ text?: string }> } | undefined;
+          const channelName = ownerObj?.runs?.[0]?.text ?? "YouTube";
+          const durationSec = parseDurationText(lengthObj.simpleText);
+          results.push({
+            videoId,
+            title,
+            channelName,
+            thumbnailUrl: getYouTubeThumbnail(videoId),
+            durationSec,
+          });
+        }
+        return;
+      }
+      for (const val of Object.values(obj)) {
+        walk(val);
+        if (results.length >= maxResults) return;
+      }
+    };
+
+    walk(data);
+    return results;
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Parses an ISO 8601 duration string from YouTube Data API (e.g. "PT4M13S") into seconds.
@@ -172,71 +260,75 @@ export async function searchYouTube(query: string): Promise<{
     return { results: [], apiKeyConfigured: Boolean(getApiKey()), cached: false };
   }
 
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    return {
-      results: [],
-      apiKeyConfigured: false,
-      cached: false,
-      error: "YouTube search requires YOUTUBE_API_KEY in apps/server/.env. You can still paste any YouTube URL directly.",
-    };
-  }
-
   const cached = searchCache.get(normalized);
   if (cached) {
     return { results: cached, apiKeyConfigured: true, cached: true };
   }
 
-  try {
-    const searchParams = new URLSearchParams({
-      part: "snippet",
-      type: "video",
-      videoEmbeddable: "true",
-      maxResults: "15",
-      q: query.trim(),
-      key: apiKey,
-    });
-    const res = await fetch(`https://www.googleapis.com/youtube/v3/search?${searchParams.toString()}`);
-    if (!res.ok) {
-      return {
-        results: [],
-        apiKeyConfigured: true,
-        cached: false,
-        error: `YouTube API returned status ${res.status}`,
-      };
-    }
+  const apiKey = getApiKey();
+  const canUseApi = Boolean(apiKey) && Date.now() >= apiQuotaCooldownUntilMs;
 
-    const data = (await res.json()) as YouTubeSearchApiResponse;
-    const ids = (data.items ?? [])
-      .map((item) => item.id?.videoId)
-      .filter((id): id is string => Boolean(id));
-
-    const detailsList = await fetchVideosByIds(ids, apiKey);
-    const detailsById = new Map(detailsList.map((d) => [d.videoId, d]));
-
-    const results: YouTubeSearchResult[] = [];
-    for (const id of ids) {
-      const d = detailsById.get(id);
-      if (!d || !d.embeddable || d.isLive) continue;
-      results.push({
-        videoId: d.videoId,
-        title: d.title,
-        channelName: d.channelName,
-        thumbnailUrl: d.thumbnailUrl,
-        durationSec: d.durationSec,
+  if (canUseApi && apiKey) {
+    try {
+      const searchParams = new URLSearchParams({
+        part: "snippet",
+        type: "video",
+        videoEmbeddable: "true",
+        maxResults: "15",
+        q: query.trim(),
+        key: apiKey,
       });
-    }
+      const res = await fetch(
+        `https://www.googleapis.com/youtube/v3/search?${searchParams.toString()}`
+      );
+      if (res.ok) {
+        const data = (await res.json()) as YouTubeSearchApiResponse;
+        const ids = (data.items ?? [])
+          .map((item) => item.id?.videoId)
+          .filter((id): id is string => Boolean(id));
 
-    searchCache.set(normalized, results, SEARCH_CACHE_TTL_MS);
-    return { results, apiKeyConfigured: true, cached: false };
-  } catch (err) {
-    return {
-      results: [],
-      apiKeyConfigured: true,
-      cached: false,
-      error: err instanceof Error ? err.message : "Search request failed",
-    };
+        const detailsList = await fetchVideosByIds(ids, apiKey);
+        const detailsById = new Map(detailsList.map((d) => [d.videoId, d]));
+
+        const results: YouTubeSearchResult[] = [];
+        for (const id of ids) {
+          const d = detailsById.get(id);
+          if (!d || !d.embeddable || d.isLive) continue;
+          results.push({
+            videoId: d.videoId,
+            title: d.title,
+            channelName: d.channelName,
+            thumbnailUrl: d.thumbnailUrl,
+            durationSec: d.durationSec,
+          });
+        }
+
+        searchCache.set(normalized, results, SEARCH_CACHE_TTL_MS);
+        return { results, apiKeyConfigured: true, cached: false };
+      }
+
+      if (res.status === 429 || res.status === 403) {
+        // Back off from YouTube Data API v3 for 10 minutes and fall back to zero-quota web search
+        apiQuotaCooldownUntilMs = Date.now() + 10 * 60 * 1000;
+      }
+    } catch {
+      // Fall through to zero-quota web search fallback
+    }
   }
+
+  // Zero-quota fallback search (works on 429/403 quota exhaustion or without an API key)
+  const fallbackResults = await searchYouTubeWebFallback(query.trim(), 15);
+  if (fallbackResults.length > 0) {
+    searchCache.set(normalized, fallbackResults, SEARCH_CACHE_TTL_MS);
+    return { results: fallbackResults, apiKeyConfigured: true, cached: false };
+  }
+
+  return {
+    results: [],
+    apiKeyConfigured: Boolean(apiKey),
+    cached: false,
+    error: "YouTube search is temporarily busy. Try again in a moment or paste a YouTube URL directly.",
+  };
 }
 
 export async function fetchYouTubePlaylistVideos(
