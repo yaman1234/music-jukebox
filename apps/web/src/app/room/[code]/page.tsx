@@ -138,6 +138,133 @@ function TrackProgressBar({
   );
 }
 
+function parseTags(csv: string | undefined): string[] {
+  return (csv ?? "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+function TagInput({
+  label,
+  tags,
+  onChange,
+  suggestions,
+  placeholder,
+  maxTags = 8,
+}: {
+  label: string;
+  tags: string[];
+  onChange: (next: string[]) => void;
+  suggestions?: readonly string[];
+  placeholder: string;
+  maxTags?: number;
+}) {
+  const [draft, setDraft] = useState("");
+
+  const addTag = (raw: string) => {
+    const cleaned = raw.trim();
+    if (!cleaned || tags.length >= maxTags) return;
+    if (tags.some((t) => t.toLowerCase() === cleaned.toLowerCase())) {
+      setDraft("");
+      return;
+    }
+    onChange([...tags, cleaned]);
+    setDraft("");
+  };
+
+  const removeTag = (tagToRemove: string) => {
+    onChange(tags.filter((t) => t.toLowerCase() !== tagToRemove.toLowerCase()));
+  };
+
+  const toggleSuggestion = (s: string) => {
+    if (tags.some((t) => t.toLowerCase() === s.toLowerCase())) {
+      removeTag(s);
+    } else if (tags.length < maxTags) {
+      onChange([...tags, s]);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5 text-[11px] text-zinc-400">
+      <span className="font-semibold text-zinc-300">{label}</span>
+
+      {/* Selected Tags + Inline Tag Creator */}
+      <div className="flex min-h-[38px] flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 focus-within:border-violet-500">
+        {tags.map((tag) => (
+          <span
+            key={tag}
+            className="inline-flex items-center gap-1 rounded-full bg-violet-600/25 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-500/40"
+          >
+            <span>{tag}</span>
+            <button
+              type="button"
+              onClick={() => removeTag(tag)}
+              className="rounded-full p-0.5 text-violet-300 transition hover:bg-violet-500/30 hover:text-white"
+              aria-label={`Remove ${tag}`}
+            >
+              <X className="h-2.5 w-2.5" />
+            </button>
+          </span>
+        ))}
+        <input
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === ",") {
+              e.preventDefault();
+              addTag(draft);
+            } else if (e.key === "Backspace" && !draft && tags.length > 0) {
+              onChange(tags.slice(0, -1));
+            }
+          }}
+          onBlur={() => {
+            if (draft.trim()) addTag(draft);
+          }}
+          placeholder={tags.length === 0 ? placeholder : "Add another..."}
+          className="min-w-[110px] flex-1 bg-transparent py-0.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-500"
+        />
+        {draft.trim() && (
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              addTag(draft);
+            }}
+            className="shrink-0 rounded-md bg-violet-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-violet-500"
+          >
+            + Add
+          </button>
+        )}
+      </div>
+
+      {/* Quick-Toggle Suggestion Chips */}
+      {suggestions && suggestions.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {suggestions.map((item) => {
+            const selected = tags.some((t) => t.toLowerCase() === item.toLowerCase());
+            return (
+              <button
+                key={item}
+                type="button"
+                onClick={() => toggleSuggestion(item)}
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                  selected
+                    ? "bg-violet-600 text-white"
+                    : "bg-zinc-950 text-zinc-400 ring-1 ring-zinc-800 hover:text-zinc-200"
+                }`}
+              >
+                {selected ? `✓ ${item}` : `+ ${item}`}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function RoomPage() {
   const params = useParams<{ code: string }>();
   const roomCode = (params.code ?? "").toUpperCase();
@@ -152,7 +279,10 @@ export default function RoomPage() {
   const [passcodeInput, setPasscodeInput] = useState("");
   const [statusError, setStatusError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [voteToast, setVoteToast] = useState<string | null>(null);
+  const [voteToast, setVoteToast] = useState<{
+    message: string;
+    variant: "success" | "error";
+  } | null>(null);
   const voteToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [adding, setAdding] = useState(false);
   const [triggeringAutoDj, setTriggeringAutoDj] = useState(false);
@@ -165,7 +295,9 @@ export default function RoomPage() {
   const [isMuted, setIsMuted] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
   const [cinemaSubtitles, setCinemaSubtitles] = useState(true);
-  const [rightTab, setRightTab] = useState<"queue" | "lyrics" | "users" | "chat" | "history">("queue");
+  const [rightTab, setRightTab] = useState<
+    "queue" | "lyrics" | "autodj" | "users" | "chat" | "history"
+  >("queue");
   const rightTabRef = useRef(rightTab);
   rightTabRef.current = rightTab;
   const [unreadChat, setUnreadChat] = useState(0);
@@ -188,6 +320,8 @@ export default function RoomPage() {
   const [wrapped, setWrapped] = useState<WrappedSummary | null>(null);
   const [showStaffModal, setShowStaffModal] = useState(false);
   const [showVenueStudio, setShowVenueStudio] = useState(false);
+  const [showEndRoomConfirm, setShowEndRoomConfirm] = useState(false);
+  const [endingRoom, setEndingRoom] = useState(false);
   const [showWifiInfo, setShowWifiInfo] = useState(false);
   const [staffPinInput, setStaffPinInput] = useState("");
   const [staffAuthError, setStaffAuthError] = useState<string | null>(null);
@@ -440,26 +574,30 @@ export default function RoomPage() {
   }, [rightTab, snapshot?.chatMessages?.length]);
 
   useEffect(() => {
-    if (!showSettings && !cinemaMode && !showStaffModal && !showVenueStudio) return;
+    if (!showSettings && !cinemaMode && !showStaffModal && !showVenueStudio && !showEndRoomConfirm) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setShowSettings(false);
         setCinemaMode(false);
         setShowStaffModal(false);
         setShowVenueStudio(false);
+        setShowEndRoomConfirm(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showSettings, cinemaMode, showStaffModal, showVenueStudio]);
+  }, [showSettings, cinemaMode, showStaffModal, showVenueStudio, showEndRoomConfirm]);
 
   useEffect(() => {
-    if (!showSettings || !snapshot) return;
+    if (!snapshot) return;
     setAutoDjLangDraft(snapshot.room.settings.autoDjLanguage ?? "");
     setAutoDjGenreDraft(snapshot.room.settings.autoDjGenre ?? "");
     setAutoDjArtistsDraft(snapshot.room.settings.autoDjArtists ?? "");
-    setAutoDjPrefsSaved(false);
-  }, [showSettings]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [
+    snapshot?.room.settings.autoDjLanguage,
+    snapshot?.room.settings.autoDjGenre,
+    snapshot?.room.settings.autoDjArtists,
+  ]);
 
   function handleJoinWithNickname(e: React.FormEvent) {
     e.preventDefault();
@@ -607,9 +745,16 @@ export default function RoomPage() {
     socketRef.current.emit("queue:add", { roomCode, ...payload }, (res) => {
       setAdding(false);
       if (!res.ok) {
-        setStatusError(res.error ?? "Could not add song");
+        const errMsg = res.error ?? "Could not add song";
+        setStatusError(errMsg);
+        showVoteToast(errMsg, "error");
       } else if (res.data?.pendingApproval) {
-        showTransientNotice("⏳ Song sent to Host for approval!");
+        showVoteToast("⏳ Song sent to Host for approval!", "success");
+      } else {
+        showVoteToast(
+          payload.title ? `✓ Added "${payload.title}" to queue!` : "✓ Song added to queue!",
+          "success"
+        );
       }
     });
   }
@@ -675,22 +820,30 @@ export default function RoomPage() {
     socketRef.current.emit("queue:import_playlist", { roomCode, playlistUrlOrId }, (res) => {
       setAdding(false);
       if (!res.ok) {
-        setStatusError(res.error ?? "Could not import playlist");
+        const errMsg = res.error ?? "Could not import playlist";
+        setStatusError(errMsg);
+        showVoteToast(errMsg, "error");
       } else if (res.data) {
         const skippedNote =
           res.data.skippedCount > 0 ? ` (${res.data.skippedCount} skipped)` : "";
-        showTransientNotice(`Imported ${res.data.addedCount} songs from playlist${skippedNote}.`);
+        showVoteToast(
+          `✓ Imported ${res.data.addedCount} songs from playlist${skippedNote}.`,
+          "success"
+        );
       }
     });
   }
 
-  const showVoteToast = useCallback((message: string) => {
-    setVoteToast(message);
-    if (voteToastTimerRef.current) clearTimeout(voteToastTimerRef.current);
-    voteToastTimerRef.current = setTimeout(() => {
-      setVoteToast(null);
-    }, 1800);
-  }, []);
+  const showVoteToast = useCallback(
+    (message: string, variant: "success" | "error" = "success") => {
+      setVoteToast({ message, variant });
+      if (voteToastTimerRef.current) clearTimeout(voteToastTimerRef.current);
+      voteToastTimerRef.current = setTimeout(() => {
+        setVoteToast(null);
+      }, 2600);
+    },
+    []
+  );
 
   function handleVote(queueItemId: string, delta: number) {
     setStatusError(null);
@@ -760,9 +913,12 @@ export default function RoomPage() {
     socketRef.current.emit("queue:trigger_autodj", { roomCode }, (res) => {
       setTriggeringAutoDj(false);
       if (!res.ok) {
-        setStatusError(res.error ?? "Could not trigger Auto-DJ");
+        const errMsg = res.error ?? "Could not trigger Auto-DJ";
+        setStatusError(errMsg);
+        showVoteToast(errMsg, "error");
       } else if (res.data) {
-        showTransientNotice(`🤖 Auto-DJ queued ${res.data.addedCount} tracks!`);
+        const msg = `🤖 Auto-DJ added ${res.data.addedCount} ${res.data.addedCount === 1 ? "track" : "tracks"} to queue!`;
+        showVoteToast(msg, "success");
       }
     });
   }
@@ -774,11 +930,16 @@ export default function RoomPage() {
     socketRef.current.emit("queue:requeue_history", { roomCode }, (res) => {
       setRequeuingHistory(false);
       if (!res.ok) {
-        setStatusError(res.error ?? "Could not re-queue history");
+        const errMsg = res.error ?? "Could not re-queue history";
+        setStatusError(errMsg);
+        showVoteToast(errMsg, "error");
       } else if (res.data) {
         const skippedNote =
           res.data.skippedCount > 0 ? ` (${res.data.skippedCount} already active/skipped)` : "";
-        showTransientNotice(`🔁 Added ${res.data.addedCount} songs from history${skippedNote}.`);
+        showVoteToast(
+          `🔁 Added ${res.data.addedCount} songs from history${skippedNote}.`,
+          "success"
+        );
       }
     });
   }
@@ -794,10 +955,15 @@ export default function RoomPage() {
   }
 
   function handleEndParty() {
-    if (!window.confirm("End this party session and generate Party Wrapped for everyone?")) {
-      return;
-    }
-    socketRef.current?.emit("room:end", { roomCode }, (res) => {
+    setShowEndRoomConfirm(true);
+  }
+
+  function confirmEndParty() {
+    if (!socketRef.current || endingRoom) return;
+    setEndingRoom(true);
+    socketRef.current.emit("room:end", { roomCode }, (res) => {
+      setEndingRoom(false);
+      setShowEndRoomConfirm(false);
       if (!res.ok && res.error) {
         setStatusError(res.error);
       } else if (res.data?.wrapped) {
@@ -941,7 +1107,7 @@ export default function RoomPage() {
     .slice(0, 3);
 
   return (
-    <main className="mx-auto max-w-7xl overflow-x-clip px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6">
+    <main className="w-full overflow-x-clip px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-5">
       {hasVenueBrand && (
         <div
           className="mb-2.5 h-1 w-full rounded-full opacity-90"
@@ -1744,252 +1910,6 @@ export default function RoomPage() {
                 </label>
               </div>
 
-              {/* Auto-DJ Preferences (Language, Genre, Artists) */}
-              <div className="space-y-2.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
-                      <Bot className="h-3.5 w-3.5 text-violet-400" /> Auto-DJ Preferences
-                    </p>
-                    <p className="text-[10px] text-zinc-500">
-                      Steer Auto-DJ by mood, language, genre, or artists — automatically avoids skipped artists
-                    </p>
-                  </div>
-                  {(autoDjLangDraft || autoDjGenreDraft || autoDjArtistsDraft) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAutoDjLangDraft("");
-                        setAutoDjGenreDraft("");
-                        setAutoDjArtistsDraft("");
-                        handleUpdateSettings({
-                          settings: {
-                            autoDjLanguage: "",
-                            autoDjGenre: "",
-                            autoDjArtists: "",
-                          },
-                        });
-                      }}
-                      className="shrink-0 text-[11px] font-medium text-zinc-400 hover:text-zinc-200"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-
-                {/* 1-Tap Mood Presets (synced with Starter Mood Playlists) */}
-                <div className="flex flex-wrap gap-1.5">
-                  {AUTO_DJ_MOOD_CHIPS.map((preset) => {
-                    const isActive =
-                      autoDjLangDraft.trim().toLowerCase() ===
-                        preset.autoDj.language.toLowerCase() &&
-                      autoDjGenreDraft.trim().toLowerCase() ===
-                        preset.autoDj.genre.toLowerCase() &&
-                      autoDjArtistsDraft.trim().toLowerCase() ===
-                        preset.autoDj.artists.toLowerCase();
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          setAutoDjLangDraft(preset.autoDj.language);
-                          setAutoDjGenreDraft(preset.autoDj.genre);
-                          setAutoDjArtistsDraft(preset.autoDj.artists);
-                          handleUpdateSettings({
-                            settings: {
-                              autoDjLanguage: preset.autoDj.language,
-                              autoDjGenre: preset.autoDj.genre,
-                              autoDjArtists: preset.autoDj.artists,
-                            },
-                          });
-                          setAutoDjPrefsSaved(true);
-                          setTimeout(() => setAutoDjPrefsSaved(false), 1800);
-                        }}
-                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                          isActive
-                            ? "border-violet-500 bg-violet-600/25 text-white"
-                            : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-violet-500/50 hover:bg-violet-500/15 hover:text-white"
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  <div className="flex flex-col gap-1.5 text-[11px] text-zinc-400">
-                    <span>Languages (select multiple or type)</span>
-                    <div className="flex flex-wrap gap-1">
-                      {AUTO_DJ_LANGUAGES.map((lang) => {
-                        const tokens = autoDjLangDraft
-                          .split(",")
-                          .map((t) => t.trim())
-                          .filter(Boolean);
-                        const selected = tokens.some(
-                          (t) => t.toLowerCase() === lang.toLowerCase()
-                        );
-                        return (
-                          <button
-                            key={lang}
-                            type="button"
-                            onClick={() => {
-                              const next = selected
-                                ? tokens.filter((t) => t.toLowerCase() !== lang.toLowerCase())
-                                : [...tokens, lang];
-                              setAutoDjLangDraft(next.join(", "));
-                            }}
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
-                              selected
-                                ? "bg-violet-600 text-white"
-                                : "bg-zinc-900 text-zinc-400 ring-1 ring-zinc-800 hover:text-zinc-200"
-                            }`}
-                          >
-                            {lang}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <input
-                      type="text"
-                      maxLength={120}
-                      placeholder="Any (e.g. Nepali, Hindi, English)"
-                      value={autoDjLangDraft}
-                      onChange={(e) => setAutoDjLangDraft(e.target.value)}
-                      className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
-                    />
-                  </div>
-
-                  <div className="flex flex-col gap-1.5 text-[11px] text-zinc-400">
-                    <span>Genres (select multiple or type)</span>
-                    <div className="flex flex-wrap gap-1">
-                      {AUTO_DJ_GENRES.map((genre) => {
-                        const tokens = autoDjGenreDraft
-                          .split(",")
-                          .map((t) => t.trim())
-                          .filter(Boolean);
-                        const selected = tokens.some(
-                          (t) => t.toLowerCase() === genre.toLowerCase()
-                        );
-                        return (
-                          <button
-                            key={genre}
-                            type="button"
-                            onClick={() => {
-                              const next = selected
-                                ? tokens.filter((t) => t.toLowerCase() !== genre.toLowerCase())
-                                : [...tokens, genre];
-                              setAutoDjGenreDraft(next.join(", "));
-                            }}
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
-                              selected
-                                ? "bg-violet-600 text-white"
-                                : "bg-zinc-900 text-zinc-400 ring-1 ring-zinc-800 hover:text-zinc-200"
-                            }`}
-                          >
-                            {genre}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <input
-                      type="text"
-                      maxLength={120}
-                      placeholder="Any (e.g. Acoustic, Pop, Lo-Fi)"
-                      value={autoDjGenreDraft}
-                      onChange={(e) => setAutoDjGenreDraft(e.target.value)}
-                      className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
-                    />
-                  </div>
-
-                  <label className="flex flex-col gap-1 text-[11px] text-zinc-400 sm:col-span-2">
-                    <span>Preferred Artists (comma-separated)</span>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        maxLength={160}
-                        placeholder="e.g. Sabin Rai, Sajjan Raj Vaidya, Bipul Chettri"
-                        value={autoDjArtistsDraft}
-                        onChange={(e) => setAutoDjArtistsDraft(e.target.value)}
-                        className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-violet-500"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleUpdateSettings({
-                            settings: {
-                              autoDjLanguage: autoDjLangDraft.trim(),
-                              autoDjGenre: autoDjGenreDraft.trim(),
-                              autoDjArtists: autoDjArtistsDraft.trim(),
-                            },
-                          });
-                          setAutoDjPrefsSaved(true);
-                          setTimeout(() => setAutoDjPrefsSaved(false), 2000);
-                        }}
-                        className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-500"
-                      >
-                        {autoDjPrefsSaved ? "Saved ✓" : "Save"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={triggeringAutoDj}
-                        onClick={() => {
-                          handleUpdateSettings({
-                            settings: {
-                              autoDjLanguage: autoDjLangDraft.trim(),
-                              autoDjGenre: autoDjGenreDraft.trim(),
-                              autoDjArtists: autoDjArtistsDraft.trim(),
-                            },
-                          });
-                          setTimeout(() => handleTriggerAutoDj(), 150);
-                        }}
-                        className="flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/40 transition hover:bg-emerald-500 hover:text-zinc-950 disabled:opacity-40"
-                        title="Save preferences and queue 2 Auto-DJ tracks immediately"
-                      >
-                        {triggeringAutoDj ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Bot className="h-3.5 w-3.5" />
-                        )}
-                        <span>Queue 2 Now</span>
-                      </button>
-                    </div>
-                  </label>
-                </div>
-
-                {/* Keep Up Next Populated (Buffer Mode) */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-2">
-                  <span className="text-[11px] text-zinc-400">
-                    Auto-fill trigger (keeps TV Up Next full):
-                  </span>
-                  <div className="flex rounded-lg bg-zinc-900 p-0.5 ring-1 ring-zinc-800">
-                    {[
-                      { value: 1, label: "When empty" },
-                      { value: 2, label: "Keep 2" },
-                      { value: 3, label: "Keep 3" },
-                    ].map((opt) => {
-                      const active = (settings.autoDjMinQueue ?? 1) === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() =>
-                            handleUpdateSettings({ settings: { autoDjMinQueue: opt.value } })
-                          }
-                          className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                            active
-                              ? "bg-violet-600 text-white"
-                              : "text-zinc-400 hover:text-white"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
               {/* Venue Branding Studio Launcher */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/30 bg-violet-500/10 p-3">
                 <div className="min-w-0">
@@ -2045,14 +1965,8 @@ export default function RoomPage() {
         </div>
       )}
 
-      {notice && (
-        <div className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-200">
-          {notice}
-        </div>
-      )}
-
-      {/* Two-Column Room Layout: Video + Controls on Left, Up Next / Lyrics on Right */}
-      <div className="grid items-start gap-3.5 sm:gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,1fr)]">
+      {/* Two-Column Full-Width Room Layout: Video + Controls on Left, Queue / Auto-DJ / Lyrics on Right */}
+      <div className="grid items-start gap-3.5 sm:gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(380px,1fr)] xl:grid-cols-[minmax(0,1.5fr)_minmax(460px,1fr)]">
         {/* Left Column: Now Playing + Leaderboard */}
         <div className="min-w-0">
           {/* Now Playing */}
@@ -2418,6 +2332,8 @@ export default function RoomPage() {
         <aside className="min-w-0 lg:sticky lg:top-6">
           {/* Add Song / Search / Playlist Import Panel */}
           <AddSongPanel
+            roomCode={roomCode}
+            autoDjPrefKey={`${settings.autoDjLanguage ?? ""}|${settings.autoDjGenre ?? ""}|${settings.autoDjArtists ?? ""}`}
             isAdmin={isModerator}
             disabled={settings.queueLocked && !isModerator}
             lockedForGuest={settings.queueLocked && !isModerator}
@@ -2464,14 +2380,31 @@ export default function RoomPage() {
               type="button"
               onClick={() => setRightTab("lyrics")}
               disabled={!nowPlaying}
-              className={`flex flex-[1.15] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition disabled:opacity-40 sm:flex-1 ${
+              className={`flex flex-[1.05] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition disabled:opacity-40 sm:flex-1 ${
                 rightTab === "lyrics"
                   ? "bg-violet-600 text-white shadow-sm"
                   : "text-zinc-400 hover:text-white"
               }`}
             >
               <Mic2 className="h-3.5 w-3.5" />
-              <span>Lyrics</span>
+              <span className="hidden sm:inline">Lyrics</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("autodj")}
+              className={`flex flex-[0.95] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition sm:flex-1 ${
+                rightTab === "autodj"
+                  ? "bg-violet-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+              title="Auto-DJ Preferences"
+              aria-label="Auto-DJ Preferences"
+            >
+              <Bot className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Auto-DJ</span>
+              {settings.autoDjEnabled && (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              )}
             </button>
             <button
               type="button"
@@ -2545,6 +2478,259 @@ export default function RoomPage() {
               timeClock={playbackClockRef.current}
               variant="sidebar"
             />
+          ) : rightTab === "autodj" ? (
+            <section className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
+                <div>
+                  <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-300">
+                    <Bot className="h-4 w-4 text-violet-400" /> Auto-DJ Preferences
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    Steers automatic queue picks &amp; search box suggestions (avoids skipped artists)
+                  </p>
+                </div>
+                {isModerator ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { autoDjEnabled: !settings.autoDjEnabled },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      settings.autoDjEnabled
+                        ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.autoDjEnabled ? "Auto-DJ: On" : "Auto-DJ: Off"}
+                  </button>
+                ) : (
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      settings.autoDjEnabled
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.autoDjEnabled ? "On" : "Off"}
+                  </span>
+                )}
+              </div>
+
+              {isModerator ? (
+                <>
+                  {/* 1-Tap Mood Presets (synced with Starter Mood Playlists) */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-zinc-300">Quick Mood Presets</span>
+                      {(autoDjLangDraft || autoDjGenreDraft || autoDjArtistsDraft) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAutoDjLangDraft("");
+                            setAutoDjGenreDraft("");
+                            setAutoDjArtistsDraft("");
+                            handleUpdateSettings({
+                              settings: {
+                                autoDjLanguage: "",
+                                autoDjGenre: "",
+                                autoDjArtists: "",
+                              },
+                            });
+                            showVoteToast("🤖 Auto-DJ preferences cleared");
+                          }}
+                          className="text-[11px] font-medium text-zinc-400 hover:text-zinc-200"
+                        >
+                          Clear all
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {AUTO_DJ_MOOD_CHIPS.map((preset) => {
+                        const isActive =
+                          autoDjLangDraft.trim().toLowerCase() ===
+                            preset.autoDj.language.toLowerCase() &&
+                          autoDjGenreDraft.trim().toLowerCase() ===
+                            preset.autoDj.genre.toLowerCase() &&
+                          autoDjArtistsDraft.trim().toLowerCase() ===
+                            preset.autoDj.artists.toLowerCase();
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              setAutoDjLangDraft(preset.autoDj.language);
+                              setAutoDjGenreDraft(preset.autoDj.genre);
+                              setAutoDjArtistsDraft(preset.autoDj.artists);
+                              handleUpdateSettings({
+                                settings: {
+                                  autoDjLanguage: preset.autoDj.language,
+                                  autoDjGenre: preset.autoDj.genre,
+                                  autoDjArtists: preset.autoDj.artists,
+                                },
+                              });
+                              showVoteToast(`🤖 Auto-DJ set to ${preset.label}`);
+                            }}
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                              isActive
+                                ? "border-violet-500 bg-violet-600/25 text-white"
+                                : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-violet-500/50 hover:bg-violet-500/15 hover:text-white"
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Tag-Based Languages, Genres & Preferred Artists */}
+                  <TagInput
+                    label="Languages"
+                    tags={parseTags(autoDjLangDraft)}
+                    onChange={(next) => setAutoDjLangDraft(next.join(", "))}
+                    suggestions={AUTO_DJ_LANGUAGES}
+                    placeholder="Type a language & press Enter..."
+                  />
+
+                  <TagInput
+                    label="Genres"
+                    tags={parseTags(autoDjGenreDraft)}
+                    onChange={(next) => setAutoDjGenreDraft(next.join(", "))}
+                    suggestions={AUTO_DJ_GENRES}
+                    placeholder="Type a genre & press Enter..."
+                  />
+
+                  <TagInput
+                    label="Preferred Artists"
+                    tags={parseTags(autoDjArtistsDraft)}
+                    onChange={(next) => setAutoDjArtistsDraft(next.join(", "))}
+                    placeholder="Type an artist & press Enter (e.g. Sabin Rai)..."
+                  />
+
+                  {/* Save & Add 2 to Queue Now */}
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleUpdateSettings({
+                          settings: {
+                            autoDjLanguage: autoDjLangDraft.trim(),
+                            autoDjGenre: autoDjGenreDraft.trim(),
+                            autoDjArtists: autoDjArtistsDraft.trim(),
+                          },
+                        });
+                        setAutoDjPrefsSaved(true);
+                        showVoteToast("🤖 Auto-DJ preferences saved!");
+                        setTimeout(() => setAutoDjPrefsSaved(false), 2000);
+                      }}
+                      className="rounded-lg bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-violet-500"
+                    >
+                      {autoDjPrefsSaved ? "Saved ✓" : "Save Preferences"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={triggeringAutoDj}
+                      onClick={() => {
+                        handleUpdateSettings({
+                          settings: {
+                            autoDjLanguage: autoDjLangDraft.trim(),
+                            autoDjGenre: autoDjGenreDraft.trim(),
+                            autoDjArtists: autoDjArtistsDraft.trim(),
+                          },
+                        });
+                        setTimeout(() => handleTriggerAutoDj(), 150);
+                      }}
+                      className="flex items-center gap-1.5 rounded-lg bg-emerald-500/20 px-3.5 py-2 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-500/40 transition hover:bg-emerald-500 hover:text-zinc-950 disabled:opacity-40"
+                      title="Save preferences and add 2 Auto-DJ tracks to the queue immediately"
+                    >
+                      {triggeringAutoDj ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Bot className="h-3.5 w-3.5" />
+                      )}
+                      <span>Add 2 to Queue Now</span>
+                    </button>
+                  </div>
+
+                  {/* Queue Buffer Trigger */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2.5">
+                    <span className="text-[11px] text-zinc-400">
+                      Auto-fill trigger (keeps TV Up Next full):
+                    </span>
+                    <div className="flex rounded-lg bg-zinc-950 p-0.5 ring-1 ring-zinc-800">
+                      {[
+                        { value: 1, label: "When empty" },
+                        { value: 2, label: "Keep 2" },
+                        { value: 3, label: "Keep 3" },
+                      ].map((opt) => {
+                        const active = (settings.autoDjMinQueue ?? 1) === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() =>
+                              handleUpdateSettings({ settings: { autoDjMinQueue: opt.value } })
+                            }
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                              active
+                                ? "bg-violet-600 text-white"
+                                : "text-zinc-400 hover:text-white"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-2.5 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-3 text-xs text-zinc-300">
+                  {[
+                    { label: "Languages", tags: parseTags(settings.autoDjLanguage), fallback: "Any" },
+                    { label: "Genres", tags: parseTags(settings.autoDjGenre), fallback: "Any" },
+                    {
+                      label: "Artists",
+                      tags: parseTags(settings.autoDjArtists),
+                      fallback: "Based on room vibe",
+                    },
+                  ].map((group) => (
+                    <div key={group.label} className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-zinc-500">{group.label}:</span>
+                      {group.tags.length > 0 ? (
+                        group.tags.map((t) => (
+                          <span
+                            key={t}
+                            className="rounded-full bg-violet-600/20 px-2 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-500/30"
+                          >
+                            {t}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="font-medium text-zinc-300">{group.fallback}</span>
+                      )}
+                    </div>
+                  ))}
+                  {snapshot.queue.length === 0 && !settings.queueLocked && (
+                    <button
+                      type="button"
+                      onClick={handleTriggerAutoDj}
+                      disabled={triggeringAutoDj}
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-violet-600/20 px-3 py-1.5 text-xs font-semibold text-violet-300 ring-1 ring-violet-500/40 transition hover:bg-violet-600 hover:text-white disabled:opacity-40"
+                    >
+                      {triggeringAutoDj ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Bot className="h-3.5 w-3.5" />
+                      )}
+                      <span>Add 2 to Queue Now</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
           ) : rightTab === "users" ? (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3">
               <div className="mb-2.5 flex items-center justify-between border-b border-zinc-800/80 pb-2">
@@ -3125,9 +3311,83 @@ export default function RoomPage() {
 
       <FloatingReactionsOverlay items={reactions} />
 
-      {voteToast && (
-        <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-violet-500/40 bg-zinc-900/95 px-4 py-1.5 text-xs font-semibold text-zinc-100 shadow-xl backdrop-blur-md">
-          {voteToast}
+      {(voteToast || notice) && (
+        <div className="pointer-events-none fixed right-4 top-4 z-50 flex max-w-sm flex-col items-end gap-2">
+          {voteToast && (
+            <div
+              className={`animate-fade-slide rounded-xl border px-4 py-2.5 text-xs font-semibold text-white shadow-2xl backdrop-blur-md ${
+                voteToast.variant === "error"
+                  ? "border-rose-400/60 bg-rose-600/95"
+                  : "border-emerald-400/60 bg-emerald-600/95"
+              }`}
+            >
+              {voteToast.message}
+            </div>
+          )}
+          {notice && (
+            <div className="animate-fade-slide rounded-xl border border-emerald-400/60 bg-emerald-600/95 px-4 py-2.5 text-xs font-semibold text-white shadow-2xl backdrop-blur-md">
+              {notice}
+            </div>
+          )}
+        </div>
+      )}
+
+      {showEndRoomConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => !endingRoom && setShowEndRoomConfirm(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-rose-500/35 bg-zinc-900 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-rose-400">
+                <Power className="h-3.5 w-3.5" /> Terminate Room
+              </p>
+              <button
+                type="button"
+                disabled={endingRoom}
+                onClick={() => setShowEndRoomConfirm(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-40"
+                aria-label="Close confirmation"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <h2 className="mt-1.5 text-lg font-bold text-white">
+              End &amp; terminate &ldquo;{snapshot.room.name}&rdquo;?
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">
+              This will <strong className="text-rose-300">permanently terminate the room</strong> for
+              all connected listeners and TV screens, stop playback, and generate the final{" "}
+              <strong className="text-white">Party Wrapped</strong> summary. This action cannot be
+              undone.
+            </p>
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={endingRoom}
+                onClick={() => setShowEndRoomConfirm(false)}
+                className="rounded-xl bg-zinc-800 px-3 py-2.5 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-40"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={endingRoom}
+                onClick={confirmEndParty}
+                className="flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-rose-500 disabled:opacity-50"
+              >
+                {endingRoom ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Power className="h-3.5 w-3.5" />
+                )}
+                <span>Yes, Terminate</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

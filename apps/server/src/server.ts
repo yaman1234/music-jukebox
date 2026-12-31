@@ -6,6 +6,7 @@ import { MOOD_PRESETS, type ClientToServerEvents, type ServerToClientEvents } fr
 import { RoomStore } from "./store/roomStore.js";
 import { searchYouTube } from "./services/youtube.js";
 import { fetchLyrics } from "./services/lyrics.js";
+import { getAutoDjRecommendations } from "./services/autodj.js";
 import { PostgresPersistence } from "./db/postgres.js";
 
 export interface CreateServerOptions {
@@ -209,6 +210,37 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
     const data = await store.getWrappedSummary(req.params.code);
     if (!data) return reply.code(404).send({ error: "Room not found" });
     return data;
+  });
+
+  app.get<{ Params: { code: string } }>("/api/rooms/:code/suggestions", async (req, reply) => {
+    const state = store.getRoom(req.params.code);
+    if (!state) return reply.code(404).send({ error: "Room not found" });
+    const s = state.room.settings;
+    const picks = await getAutoDjRecommendations({
+      history: state.history,
+      queue: state.queue,
+      nowPlaying: state.playback.nowPlaying,
+      maxSongDurationSec: s.maxSongDurationSec,
+      language: s.autoDjLanguage,
+      genre: s.autoDjGenre,
+      artists: s.autoDjArtists,
+      count: 8,
+    });
+    const prefParts = [s.autoDjLanguage, s.autoDjGenre, s.autoDjArtists]
+      .map((v) => (v ?? "").trim())
+      .filter(Boolean);
+    const label =
+      prefParts.length > 0 ? `Auto-DJ: ${prefParts.slice(0, 2).join(" · ")}` : "Suggested for this room";
+    return reply.send({
+      suggestions: picks.map((p) => ({
+        videoId: p.videoId,
+        title: p.title,
+        channelName: p.channelName,
+        thumbnailUrl: p.thumbnailUrl,
+        durationSec: p.durationSec,
+      })),
+      label,
+    });
   });
 
   app.get<{ Querystring: { q?: string } }>("/api/youtube/search", async (req, reply) => {

@@ -1,7 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Check, ListMusic, Loader2, Lock, MessageSquareHeart, Plus, Search, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Check,
+  ListMusic,
+  Loader2,
+  Lock,
+  MessageSquareHeart,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
 import {
   extractYouTubePlaylistId,
   extractYouTubeVideoId,
@@ -12,6 +23,8 @@ import {
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
 
 interface AddSongPanelProps {
+  roomCode: string;
+  autoDjPrefKey?: string;
   isAdmin: boolean;
   disabled: boolean;
   lockedForGuest: boolean;
@@ -29,6 +42,8 @@ interface AddSongPanelProps {
 }
 
 export function AddSongPanel({
+  roomCode,
+  autoDjPrefKey = "",
   isAdmin,
   disabled,
   lockedForGuest,
@@ -44,6 +59,10 @@ export function AddSongPanel({
   const [showDedication, setShowDedication] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [results, setResults] = useState<YouTubeSearchResult[]>([]);
+  const [suggestions, setSuggestions] = useState<YouTubeSearchResult[]>([]);
+  const [suggestionsLabel, setSuggestionsLabel] = useState("Suggested for this room");
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const suggestionsLoadedKeyRef = useRef<string | null>(null);
   const [addedIds, setAddedIds] = useState<Set<string>>(() => new Set());
   const [searching, setSearching] = useState(false);
   const [searchNotice, setSearchNotice] = useState<string | null>(null);
@@ -67,6 +86,41 @@ export function AddSongPanel({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
+
+  const fetchSuggestions = useCallback(
+    async (force = false) => {
+      if (!roomCode) return;
+      const cacheKey = `${roomCode}:${autoDjPrefKey}`;
+      if (!force && suggestionsLoadedKeyRef.current === cacheKey && suggestions.length > 0) {
+        return;
+      }
+      setLoadingSuggestions(true);
+      try {
+        const res = await fetch(`${SERVER_URL}/api/rooms/${encodeURIComponent(roomCode)}/suggestions`);
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          suggestions?: YouTubeSearchResult[];
+          label?: string;
+        };
+        setSuggestions(data.suggestions ?? []);
+        if (data.label) setSuggestionsLabel(data.label);
+        suggestionsLoadedKeyRef.current = cacheKey;
+      } catch {
+        // Ignore suggestion fetch failures silently
+      } finally {
+        setLoadingSuggestions(false);
+      }
+    },
+    [roomCode, autoDjPrefKey, suggestions.length]
+  );
+
+  // Reset cached suggestions whenever Auto-DJ preferences change
+  useEffect(() => {
+    suggestionsLoadedKeyRef.current = null;
+    if (dropdownOpen && !input.trim()) {
+      void fetchSuggestions(true);
+    }
+  }, [autoDjPrefKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const trimmed = input.trim();
@@ -171,9 +225,12 @@ export function AddSongPanel({
     setShowDedication(false);
   }
 
+  const isShowingSuggestions = !input.trim() && !detectedVideoId && !detectedPlaylistId;
+  const displayedItems = isShowingSuggestions ? suggestions : results;
+
   function handleBatchAddTop(count: number) {
     if (disabled || !isAdmin) return;
-    const eligible = results
+    const eligible = displayedItems
       .filter(
         (item) =>
           !addedIds.has(item.videoId) &&
@@ -213,10 +270,18 @@ export function AddSongPanel({
             type="text"
             placeholder="Search or paste YouTube URL"
             value={input}
-            onFocus={() => setDropdownOpen(true)}
+            onFocus={() => {
+              setDropdownOpen(true);
+              if (!input.trim()) {
+                void fetchSuggestions(false);
+              }
+            }}
             onChange={(e) => {
               setInput(e.target.value);
               setDropdownOpen(true);
+              if (!e.target.value.trim()) {
+                void fetchSuggestions(false);
+              }
             }}
             disabled={disabled}
             className="w-full rounded-xl border border-zinc-700 bg-zinc-950 py-2 pl-9 pr-8 text-sm outline-none focus:border-violet-500 disabled:opacity-50"
@@ -282,33 +347,64 @@ export function AddSongPanel({
         </div>
       )}
 
-      {dropdownOpen && (searching || searchNotice || results.length > 0) && (
+      {dropdownOpen &&
+        (searching ||
+          loadingSuggestions ||
+          searchNotice ||
+          displayedItems.length > 0) && (
         <div className="absolute inset-x-0 top-full z-30 mt-2 overflow-hidden rounded-xl border border-zinc-700/90 bg-zinc-950/95 shadow-2xl backdrop-blur-md">
-          {searching && (
+          {(searching || (isShowingSuggestions && loadingSuggestions)) && (
             <div className="flex items-center gap-2 px-3.5 py-3 text-xs text-zinc-400">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>Searching YouTube...</span>
+              <span>
+                {isShowingSuggestions
+                  ? "Loading Auto-DJ suggestions..."
+                  : "Searching YouTube..."}
+              </span>
             </div>
           )}
 
-          {searchNotice && !searching && (
+          {!isShowingSuggestions && searchNotice && !searching && (
             <p className="px-3.5 py-3 text-xs text-zinc-400">{searchNotice}</p>
           )}
 
-          {results.length > 0 && (
+          {displayedItems.length > 0 && (
             <>
               <div className="flex items-center justify-between gap-2 border-b border-zinc-800/90 bg-zinc-900/80 px-3 py-1.5 text-[11px] text-zinc-400">
-                <span className="truncate">
-                  {results.length} results · tap <strong className="text-zinc-200">+ Queue</strong> to add multiple
+                <span className="flex min-w-0 items-center gap-1.5 truncate">
+                  {isShowingSuggestions ? (
+                    <>
+                      <Sparkles className="h-3 w-3 shrink-0 text-violet-400" />
+                      <span className="truncate font-medium text-zinc-200">{suggestionsLabel}</span>
+                    </>
+                  ) : (
+                    <span className="truncate">
+                      {displayedItems.length} results · tap{" "}
+                      <strong className="text-zinc-200">+ Queue</strong> to add multiple
+                    </span>
+                  )}
                 </span>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {isShowingSuggestions && (
+                    <button
+                      type="button"
+                      onClick={() => void fetchSuggestions(true)}
+                      disabled={loadingSuggestions}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-white disabled:opacity-40"
+                      title="Refresh suggestions"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${loadingSuggestions ? "animate-spin" : ""}`}
+                      />
+                    </button>
+                  )}
                   {isAdmin && (
                     <button
                       type="button"
                       onClick={() => handleBatchAddTop(5)}
                       disabled={
                         adding ||
-                        results.every(
+                        displayedItems.every(
                           (r) =>
                             addedIds.has(r.videoId) ||
                             r.videoId === nowPlayingVideoId ||
@@ -332,7 +428,7 @@ export function AddSongPanel({
                 </div>
               </div>
               <ul className="max-h-[420px] divide-y divide-zinc-800/90 overflow-y-auto">
-                {results.map((item) => {
+                {displayedItems.map((item) => {
                   const isPlayingNow = item.videoId === nowPlayingVideoId;
                   const isInQueue = Boolean(queuedVideoIds?.has(item.videoId));
                   const isAdded = addedIds.has(item.videoId);
