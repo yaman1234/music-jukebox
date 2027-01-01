@@ -33,6 +33,8 @@ export interface RoomSettings {
   unlisted?: boolean;
   loopPlaylist?: boolean;
   approvalRequired?: boolean;
+  /** Guests take turns instead of the queue being ordered purely by votes */
+  fairRotation?: boolean;
   venueName?: string;
   venueLogoUrl?: string;
   venueTagline?: string;
@@ -61,6 +63,8 @@ export interface Room {
   settings: RoomSettings;
   hasPasscode: boolean;
   hasStaffPin?: boolean;
+  /** True when the room is linked to a signed-in account */
+  hasOwner?: boolean;
   status: RoomStatus;
   createdAt: string;
   endedAt?: string;
@@ -142,6 +146,57 @@ export interface RoomSnapshot {
   chatMessages: ChatMessage[];
   skipState: SkipVoteState;
   serverNowMs: number;
+  /** This user is signed in to the account that owns the room */
+  isOwner?: boolean;
+  /** This user created the room and nobody has linked it to an account yet */
+  canClaimOwnership?: boolean;
+}
+
+export interface AccountInfo {
+  id: string;
+  email: string;
+  displayName: string;
+}
+
+export interface OwnedRoomSummary {
+  code: string;
+  name: string;
+  status: RoomStatus;
+  isPersonal: boolean;
+  createdAt: string;
+}
+
+export interface FavoriteSong {
+  youtubeVideoId: string;
+  title: string;
+  channelName: string;
+  durationSec: number;
+  addedAt: string;
+}
+
+export const MAX_FAVORITES = 500;
+
+export interface SongAnalytics {
+  youtubeVideoId: string;
+  title: string;
+  channelName: string;
+  /** Times the song started, including plays that were skipped */
+  plays: number;
+  skips: number;
+  netVotes: number;
+}
+
+export interface VenueAnalytics {
+  rangeDays: number;
+  plays: number;
+  skips: number;
+  visits: number;
+  uniqueSongs: number;
+  /** Hour (0-23) with the most guest arrivals, or null without data */
+  peakHour: number | null;
+  hourly: Array<{ hour: number; visits: number; plays: number }>;
+  topSongs: SongAnalytics[];
+  mostSkipped: SongAnalytics[];
 }
 
 export interface YouTubeSearchResult {

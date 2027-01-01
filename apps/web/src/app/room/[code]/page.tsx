@@ -8,6 +8,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  BarChart3,
   Bot,
   Building2,
   Check,
@@ -21,6 +22,7 @@ import {
   EyeOff,
   GripVertical,
   Headphones,
+  Heart,
   History,
   KeyRound,
   ListPlus,
@@ -50,6 +52,7 @@ import {
   Trash2,
   Tv,
   Unlock,
+  UserRound,
   Users,
   UserX,
   Volume2,
@@ -70,6 +73,7 @@ import {
   type RoomSnapshot,
   type ServerToClientEvents,
   type SkipSegment,
+  type VenueAnalytics,
   type VotingMode,
   type WrappedSummary,
 } from "@vibequeue/shared";
@@ -85,7 +89,11 @@ import { SkipTugOfWar } from "@/components/SkipTugOfWar";
 import { PartyWrappedModal } from "@/components/PartyWrappedModal";
 import { LyricsPanel } from "@/components/LyricsPanel";
 import { CinemaLyricsOverlay } from "@/components/CinemaLyricsOverlay";
+import { AccountModal } from "@/components/AccountModal";
+import { AnalyticsModal } from "@/components/AnalyticsModal";
+import { FavoriteButton, FavoritesPanel } from "@/components/Favorites";
 import { VenueStudioModal } from "@/components/VenueStudioModal";
+import { getAccountToken, useAccount } from "@/lib/account";
 import { saveRecentRoom } from "@/lib/recentRooms";
 import { createPlaybackClock, usePlaybackTime, type PlaybackClock } from "@/lib/playbackClock";
 import { resolveVenueTheme } from "@/lib/venueTheme";
@@ -296,7 +304,7 @@ export default function RoomPage() {
   const [cinemaMode, setCinemaMode] = useState(false);
   const [cinemaSubtitles, setCinemaSubtitles] = useState(true);
   const [rightTab, setRightTab] = useState<
-    "queue" | "lyrics" | "autodj" | "users" | "chat" | "history"
+    "queue" | "lyrics" | "autodj" | "users" | "chat" | "history" | "favorites"
   >("queue");
   const rightTabRef = useRef(rightTab);
   rightTabRef.current = rightTab;
@@ -320,6 +328,9 @@ export default function RoomPage() {
   const [wrapped, setWrapped] = useState<WrappedSummary | null>(null);
   const [showStaffModal, setShowStaffModal] = useState(false);
   const [showVenueStudio, setShowVenueStudio] = useState(false);
+  const [showAccount, setShowAccount] = useState(false);
+  const [showAnalytics, setShowAnalytics] = useState(false);
+  const account = useAccount();
   const [showEndRoomConfirm, setShowEndRoomConfirm] = useState(false);
   const [endingRoom, setEndingRoom] = useState(false);
   const [showWifiInfo, setShowWifiInfo] = useState(false);
@@ -352,7 +363,14 @@ export default function RoomPage() {
       socket.on("connect", () => {
         socket.emit(
           "room:join",
-          { roomCode, nickname, guestToken: existingToken, passcode },
+          {
+            roomCode,
+            nickname,
+            // Read on every (re)connect: a first-time guest only gets a token after joining
+            guestToken: localStorage.getItem(`vq_token_${roomCode}`) ?? existingToken,
+            passcode,
+            accountToken: getAccountToken() ?? undefined,
+          },
           (res) => {
             if (!res.ok || !res.data) {
               if (res.error === "PASSCODE_REQUIRED" || res.error === "Invalid room passcode") {
@@ -518,6 +536,39 @@ export default function RoomPage() {
       socketRef.current?.disconnect();
     };
   }, [roomCode, connectAndJoin]);
+
+  // Signing in or out while in the room updates ownership without reconnecting the player
+  const inRoom = Boolean(snapshot);
+  const accountId = account?.id ?? null;
+  useEffect(() => {
+    if (!inRoom) return;
+    socketRef.current?.emit(
+      "room:attach_account",
+      { roomCode, accountToken: getAccountToken() },
+      (res) => {
+        if (res.ok && res.data) setSnapshot((prev) => (prev ? { ...prev, ...res.data } : prev));
+      }
+    );
+  }, [inRoom, accountId, roomCode]);
+
+  const loadAnalytics = useCallback(
+    (rangeDays: number) =>
+      new Promise<VenueAnalytics>((resolve, reject) => {
+        const socket = socketRef.current;
+        if (!socket) {
+          reject(new Error("Not connected to the room"));
+          return;
+        }
+        const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        socket.emit("room:analytics", { roomCode, rangeDays, timeZone }, (res) => {
+          if (res.ok && res.data) resolve(res.data);
+          else reject(new Error(res.error ?? "Could not load analytics"));
+        });
+      }),
+    [roomCode]
+  );
+  const closeAnalytics = useCallback(() => setShowAnalytics(false), []);
+  const closeAccount = useCallback(() => setShowAccount(false), []);
 
   // Live playback progress timer for Guests in HOST_ONLY mode (when no local YouTubePlayer is active).
   // When a local YouTubePlayer is mounted (Host or Synced Guest), onTimeUpdate is the single source of truth
@@ -955,6 +1006,27 @@ export default function RoomPage() {
     });
   }
 
+  function handleClaimOwnership() {
+    socketRef.current?.emit("room:claim_ownership", { roomCode }, (res) => {
+      if (!res.ok || !res.data) {
+        showVoteToast(res.error ?? "Could not link this room", "error");
+        return;
+      }
+      const ownership = res.data;
+      setSnapshot((prev) =>
+        prev ? { ...prev, ...ownership, room: { ...prev.room, hasOwner: true } } : prev
+      );
+      showVoteToast("Room linked to your account");
+    });
+  }
+
+  function handleTakeHost() {
+    socketRef.current?.emit("room:take_host", { roomCode }, (res) => {
+      if (!res.ok) showVoteToast(res.error ?? "Could not take over as Host", "error");
+      else setShowAccount(false);
+    });
+  }
+
   function handleEndParty() {
     setShowEndRoomConfirm(true);
   }
@@ -1087,6 +1159,8 @@ export default function RoomPage() {
 
   const isAdmin = snapshot.self.role === "ADMIN";
   const isModerator = snapshot.self.role === "ADMIN" || snapshot.self.role === "CO_HOST";
+  const canEndRoom = isAdmin && (!snapshot.room.hasOwner || Boolean(snapshot.isOwner));
+  const canSeeAnalytics = snapshot.room.hasOwner ? Boolean(snapshot.isOwner) : isAdmin;
   const activeUsers = [...snapshot.participants]
     .filter((p) => p.isConnected || p.id === snapshot.self.id)
     .sort((a, b) => {
@@ -1318,7 +1392,29 @@ export default function RoomPage() {
                 </button>
               </>
             )}
-            {isAdmin && (
+            {canSeeAnalytics && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAnalytics(true);
+                  setShowMobileMenu(false);
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-2.5 py-2 text-xs font-medium text-zinc-200 ring-1 ring-zinc-800"
+              >
+                <BarChart3 className="h-3.5 w-3.5 text-violet-400" /> Stats
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowAccount(true);
+                setShowMobileMenu(false);
+              }}
+              className="flex items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-2.5 py-2 text-xs font-medium text-zinc-200 ring-1 ring-zinc-800"
+            >
+              <UserRound className="h-3.5 w-3.5 text-violet-400" /> {account ? "Account" : "Sign in"}
+            </button>
+            {canEndRoom && (
               <button
                 type="button"
                 onClick={() => {
@@ -1427,7 +1523,24 @@ export default function RoomPage() {
               </button>
             </>
           )}
-          {isAdmin && (
+          {canSeeAnalytics && (
+            <button
+              type="button"
+              onClick={() => setShowAnalytics(true)}
+              className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-300 ring-1 ring-zinc-800 transition hover:bg-zinc-800"
+              title="Peak hours, top songs and skip rates"
+            >
+              <BarChart3 className="h-3.5 w-3.5 text-violet-400" /> Stats
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowAccount(true)}
+            className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-300 ring-1 ring-zinc-800 transition hover:bg-zinc-800"
+          >
+            <UserRound className="h-3.5 w-3.5 text-violet-400" /> {account ? "Account" : "Sign in"}
+          </button>
+          {canEndRoom && (
             <button
               onClick={handleEndParty}
               className="flex items-center gap-1.5 rounded-full bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-300 ring-1 ring-rose-500/30 transition hover:bg-rose-500/25"
@@ -1584,6 +1697,34 @@ export default function RoomPage() {
 
               {/* Compact 2-Column Feature Toggles */}
               <div className="grid gap-2 sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                      <Users className="h-3.5 w-3.5 shrink-0 text-sky-400" /> Fair Rotation
+                    </p>
+                    <p className="text-[10px] text-zinc-500">
+                      Guests take turns; votes pick each guest&apos;s next song
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Fair Rotation"
+                    aria-pressed={Boolean(settings.fairRotation)}
+                    onClick={() =>
+                      handleUpdateSettings({
+                        settings: { fairRotation: !settings.fairRotation },
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                      settings.fairRotation
+                        ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {settings.fairRotation ? "On" : "Off"}
+                  </button>
+                </div>
+
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2">
                   <div className="min-w-0">
                     <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
@@ -2251,9 +2392,19 @@ export default function RoomPage() {
                     )}
                   </div>
                   <div className="min-w-0">
-                    <h2 className="break-words text-sm font-semibold leading-snug sm:text-lg">
-                      {nowPlaying.title}
-                    </h2>
+                    <div className="flex items-start justify-between gap-2">
+                      <h2 className="min-w-0 break-words text-sm font-semibold leading-snug sm:text-lg">
+                        {nowPlaying.title}
+                      </h2>
+                      <FavoriteButton
+                        song={{
+                          youtubeVideoId: nowPlaying.youtubeVideoId,
+                          title: nowPlaying.title,
+                          channelName: nowPlaying.channelName,
+                          durationSec: nowPlaying.durationSec,
+                        }}
+                      />
+                    </div>
                     <p className="mt-0.5 break-words text-xs text-zinc-400">
                       {nowPlaying.channelName} ·{" "}
                       <span className="text-zinc-500">
@@ -2475,7 +2626,7 @@ export default function RoomPage() {
               aria-label="Song History"
             >
               <History className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">History</span>
+              <span className="hidden sm:inline lg:hidden 2xl:inline">History</span>
               <span
                 className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
                   rightTab === "history" ? "bg-white/20 text-white" : "bg-zinc-800 text-zinc-400"
@@ -2483,6 +2634,20 @@ export default function RoomPage() {
               >
                 {snapshot.history?.length ?? 0}
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("favorites")}
+              className={`flex flex-[0.7] items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-semibold transition sm:flex-1 ${
+                rightTab === "favorites"
+                  ? "bg-violet-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+              title="Your favourites"
+              aria-label="Your favourites"
+            >
+              <Heart className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline lg:hidden 2xl:inline">Saved</span>
             </button>
           </div>
 
@@ -2913,6 +3078,26 @@ export default function RoomPage() {
                 </button>
               </form>
             </section>
+          ) : rightTab === "favorites" ? (
+            <FavoritesPanel
+              activeVideoIds={
+                new Set([
+                  ...snapshot.queue.map((q) => q.youtubeVideoId),
+                  ...pendingQueue.map((q) => q.youtubeVideoId),
+                  ...(nowPlaying ? [nowPlaying.youtubeVideoId] : []),
+                ])
+              }
+              disabled={adding || (settings.queueLocked && !isModerator)}
+              onAdd={(song) =>
+                handleAddSong({
+                  urlOrId: song.youtubeVideoId,
+                  title: song.title,
+                  channelName: song.channelName,
+                  durationSec: song.durationSec,
+                })
+              }
+              onSignIn={() => setShowAccount(true)}
+            />
           ) : rightTab === "history" ? (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3">
               <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -3002,6 +3187,14 @@ export default function RoomPage() {
                           </div>
                         </div>
                         <div className="flex items-center justify-end border-t border-zinc-800/70 pt-2 sm:border-t-0 sm:pt-0">
+                          <FavoriteButton
+                            song={{
+                              youtubeVideoId: item.youtubeVideoId,
+                              title: item.title,
+                              channelName: item.channelName,
+                              durationSec: item.durationSec,
+                            }}
+                          />
                           <button
                             type="button"
                             onClick={() =>
@@ -3093,7 +3286,8 @@ export default function RoomPage() {
 
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  Up Next ({snapshot.queue.length}) — Highest Vote Plays #2
+                  Up Next ({snapshot.queue.length}) —{" "}
+                  {settings.fairRotation ? "Guests Take Turns" : "Highest Vote Plays #2"}
                 </h2>
               </div>
               {snapshot.queue.length === 0 ? (
@@ -3264,6 +3458,14 @@ export default function RoomPage() {
                               </button>
                             </>
                           )}
+                          <FavoriteButton
+                            song={{
+                              youtubeVideoId: item.youtubeVideoId,
+                              title: item.title,
+                              channelName: item.channelName,
+                              durationSec: item.durationSec,
+                            }}
+                          />
                           {isModerator && (
                             <button
                               onClick={() => handlePin(item.id)}
@@ -3466,6 +3668,43 @@ export default function RoomPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {showAnalytics && canSeeAnalytics && (
+        <AnalyticsModal load={loadAnalytics} onClose={closeAnalytics} />
+      )}
+
+      {showAccount && (
+        <AccountModal onClose={closeAccount}>
+          {(snapshot.isOwner || snapshot.canClaimOwnership) && (
+            <div className="mt-4 rounded-xl border border-violet-500/30 bg-violet-500/10 p-3">
+              <p className="text-xs leading-relaxed text-zinc-200">
+                {snapshot.isOwner
+                  ? "You own this room. Sign in on any device to manage it."
+                  : "You created this room. Link it to your account to manage it from any device and stop guests from becoming Host when you leave."}
+              </p>
+              {snapshot.canClaimOwnership && (
+                <button
+                  type="button"
+                  onClick={handleClaimOwnership}
+                  className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-500"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" /> Link room to my account
+                </button>
+              )}
+              {snapshot.isOwner && !isAdmin && (
+                <button
+                  type="button"
+                  onClick={handleTakeHost}
+                  className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-500"
+                  title="Music will play from this device in Host Speaker mode"
+                >
+                  <Crown className="h-3.5 w-3.5" /> Become Host on this device
+                </button>
+              )}
+            </div>
+          )}
+        </AccountModal>
       )}
 
       {isModerator && showVenueStudio && (

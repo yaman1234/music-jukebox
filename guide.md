@@ -43,7 +43,7 @@ It is structured as an npm workspaces monorepo (`@vibequeue/shared`, `@vibequeue
   - **Commercial Business TV Display (`/room/[code]/tv`):**
     - Zero-scroll (`h-screen w-screen overflow-hidden`) 2-zone signage layout with 4 themes (`Midnight Lounge`, `Warm Café`, `Daylight Minimal`, `Neon Club`), custom brand hex color, live clock, animated equalizer bars, always-visible `Sound` / `Lyrics` / `Cinema` controls, hidden YouTube native player chrome, rotating visual promo cards, optional 8s between-song full-screen promo spotlight, rotating Music / Google Review QR card, Free Guest Wi-Fi card, and 4 animated bottom custom message banners (`marquee`, `shimmer`, `pulse`, `neon_ticker`).
 - **Automated Testing (`vitest`)**
-  - **25 passing tests** across `packages/shared/src/youtube.test.ts`, `apps/server/src/store/roomStore.test.ts`, and `apps/server/src/server.integration.test.ts`.
+  - **43 passing tests** across `packages/shared/src/youtube.test.ts`, `apps/server/src/store/roomStore.test.ts`, and `apps/server/src/server.integration.test.ts`.
 
 ---
 

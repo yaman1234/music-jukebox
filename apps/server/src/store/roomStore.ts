@@ -6,7 +6,10 @@ import {
   getMoodPresetById,
   getYouTubeThumbnail,
   sortQueue,
+  sortQueueFairly,
   type ChatMessage,
+  type OwnedRoomSummary,
+  type OwnershipState,
   type Participant,
   type PlaybackMode,
   type PlaybackState,
@@ -16,6 +19,7 @@ import {
   type RoomSnapshot,
   type RoomStatus,
   type SkipVoteState,
+  type VenueAnalytics,
   type VotingMode,
   type WrappedSummary,
 } from "@vibequeue/shared";
@@ -25,10 +29,12 @@ import {
 } from "../services/youtube.js";
 import { fetchSkipSegments } from "../services/sponsorblock.js";
 import { getAutoDjRecommendations } from "../services/autodj.js";
-import type { PostgresPersistence } from "../db/postgres.js";
+import { buildVenueAnalytics } from "../services/analytics.js";
+import type { HydratedRoomData, PostgresPersistence } from "../db/postgres.js";
 
 const ORIGINAL_HOST_RECLAIM_MS = 15 * 60 * 1000; // 15 minutes
 const EMPTY_ROOM_CLEANUP_MS = 24 * 60 * 60 * 1000; // 24 hours (only for 0-song empty rooms)
+const NEW_VISIT_AFTER_MS = 30 * 60 * 1000; // a refresh or short drop is not a new visit
 const NEW_ROOM_VISIBILITY_GRACE_MS = 60 * 1000; // 60 seconds for initial host socket connect
 
 function hashToken(token: string): string {
@@ -66,6 +72,10 @@ interface InternalRoomState {
   room: Room;
   passcodeHash?: string;
   staffPinHash?: string;
+  ownerAccountId?: string;
+  /** Signed-in account per participant; only for the current connection, never persisted */
+  participantAccounts: Map<string, string>;
+  visits: Array<{ participantId: string; atMs: number }>;
   participants: Map<string, Participant>;
   guestTokenToParticipantId: Map<string, string>;
   participantIdToTokenHash: Map<string, string>;
@@ -97,6 +107,7 @@ const DEFAULT_SETTINGS: RoomSettings = {
   unlisted: false,
   loopPlaylist: false,
   approvalRequired: false,
+  fairRotation: false,
 };
 
 function generateRoomCode(): string {
@@ -116,13 +127,60 @@ export class RoomStore {
     this.db = db;
   }
 
-  private hydrateState(entry: {
-    room: Room;
-    passcodeHash?: string;
-    staffPinHash?: string;
-    participants: Array<{ participant: Participant; guestTokenHash: string }>;
-    items: QueueItem[];
-  }): InternalRoomState {
+  /** Applies the room's ordering rule. Every change to the queue goes through here. */
+  private sortRoomQueue(state: InternalRoomState): void {
+    if (!state.room.settings.fairRotation) {
+      state.queue = sortQueue(state.queue);
+      return;
+    }
+    const lastTurnMs = new Map<string, number>();
+    const played = state.playback.nowPlaying
+      ? [...state.history, state.playback.nowPlaying]
+      : state.history;
+    for (const item of played) {
+      if (item.isAutoDj || item.status === "REMOVED" || !item.playedAt) continue;
+      const playedMs = Date.parse(item.playedAt);
+      if (playedMs > (lastTurnMs.get(item.addedByParticipantId) ?? 0)) {
+        lastTurnMs.set(item.addedByParticipantId, playedMs);
+      }
+    }
+    state.queue = sortQueueFairly(state.queue, lastTurnMs);
+  }
+
+  /** With a Staff PIN or an owner account, guests never become Host automatically. */
+  private isHostLocked(state: InternalRoomState): boolean {
+    return Boolean(state.staffPinHash || state.ownerAccountId);
+  }
+
+  private isOwner(state: InternalRoomState, participantId: string): boolean {
+    return (
+      state.ownerAccountId !== undefined &&
+      state.participantAccounts.get(participantId) === state.ownerAccountId
+    );
+  }
+
+  private ownershipOf(state: InternalRoomState, participant: Participant): OwnershipState {
+    return {
+      isOwner: this.isOwner(state, participant.id),
+      // The creator's record is written together with the room, so the timestamps match exactly
+      canClaimOwnership:
+        !state.ownerAccountId && participant.joinedAt === state.room.createdAt,
+    };
+  }
+
+  private recordReturnVisit(state: InternalRoomState, participant: Participant): void {
+    if (participant.nickname === "TV Display") return;
+    const now = Date.now();
+    let lastMs = Date.parse(participant.joinedAt);
+    for (const visit of state.visits) {
+      if (visit.participantId === participant.id) lastMs = Math.max(lastMs, visit.atMs);
+    }
+    if (now - lastMs < NEW_VISIT_AFTER_MS) return;
+    state.visits.push({ participantId: participant.id, atMs: now });
+    this.db?.saveVisit(state.room.id, participant.id, now);
+  }
+
+  private hydrateState(entry: HydratedRoomData): InternalRoomState {
     const participants = new Map<string, Participant>();
     const guestTokenToParticipantId = new Map<string, string>();
     const participantIdToTokenHash = new Map<string, string>();
@@ -162,6 +220,9 @@ export class RoomStore {
       room: entry.room,
       passcodeHash: entry.passcodeHash,
       staffPinHash: entry.staffPinHash,
+      ownerAccountId: entry.ownerAccountId,
+      participantAccounts: new Map(),
+      visits: entry.visits,
       participants,
       guestTokenToParticipantId,
       participantIdToTokenHash,
@@ -181,6 +242,7 @@ export class RoomStore {
       emptySinceMs: Date.now(),
     };
 
+    this.sortRoomQueue(state);
     this.rooms.set(entry.room.code, state);
     return state;
   }
@@ -213,6 +275,7 @@ export class RoomStore {
       moodPresetId?: string;
       customCode?: string;
       isPersonal?: boolean;
+      ownerAccountId?: string;
     }
   ): { room: Room; host: Participant; hostToken: string } {
     let code: string;
@@ -260,6 +323,7 @@ export class RoomStore {
       },
       hasPasscode: Boolean(passcodeHash),
       hasStaffPin: false,
+      hasOwner: Boolean(options?.ownerAccountId),
       status: "ACTIVE",
       createdAt: now,
     };
@@ -278,6 +342,9 @@ export class RoomStore {
     const state: InternalRoomState = {
       room,
       passcodeHash,
+      ownerAccountId: options?.ownerAccountId,
+      participantAccounts: new Map(),
+      visits: [],
       participants: new Map([[hostId, host]]),
       guestTokenToParticipantId: new Map([[hostTokenHash, hostId]]),
       participantIdToTokenHash: new Map([[hostId, hostTokenHash]]),
@@ -340,6 +407,7 @@ export class RoomStore {
 
     this.rooms.set(code, state);
     this.db?.saveRoom(room, passcodeHash);
+    if (state.ownerAccountId) this.db?.saveRoomOwner(roomId, state.ownerAccountId);
     this.db?.saveParticipant(host, hostTokenHash);
     if (state.playback.nowPlaying) this.db?.saveQueueItem(state.playback.nowPlaying);
     for (const q of state.queue) this.db?.saveQueueItem(q);
@@ -354,7 +422,8 @@ export class RoomStore {
     code: string,
     nickname: string,
     existingToken?: string,
-    passcode?: string
+    passcode?: string,
+    accountId?: string
   ):
     | {
         state: InternalRoomState;
@@ -375,6 +444,17 @@ export class RoomStore {
       (p) => p.role === "ADMIN" && p.isConnected
     );
 
+    const isOwner = accountId !== undefined && accountId === state.ownerAccountId;
+    const linkAccount = (participant: Participant) => {
+      if (accountId) state.participantAccounts.set(participant.id, accountId);
+      else state.participantAccounts.delete(participant.id);
+    };
+    // While somebody else is hosting, the owner joins as Co-Host so that opening the room on a
+    // second device never takes the music away from the venue's speaker. They can take over by choice.
+    const giveOwnerAccess = (participant: Participant) => {
+      if (isOwner && participant.role === "GUEST") participant.role = "CO_HOST";
+    };
+
     const promoteToHost = (participant: Participant, tokenHash: string) => {
       // Guarantee at most one ADMIN in the room
       for (const p of state.participants.values()) {
@@ -392,8 +472,8 @@ export class RoomStore {
 
     const maybeAutoClaimHost = (participant: Participant, tokenHash: string): boolean => {
       if (participant.role === "ADMIN" || participant.nickname === "TV Display") return false;
-      // Venue Lock: when a Staff PIN is set, random guests can NEVER auto-claim Host
-      if (state.staffPinHash && participant.role !== "CO_HOST") return false;
+      // Venue Lock: with a Staff PIN or an owner, random guests can NEVER auto-claim Host
+      if (this.isHostLocked(state) && !isOwner && participant.role !== "CO_HOST") return false;
       const currentHost = state.participants.get(state.room.hostParticipantId);
       if (currentHost?.isConnected && currentHost.nickname !== "TV Display") return false;
 
@@ -403,19 +483,25 @@ export class RoomStore {
         state.originalHostReclaimUntilMs = Date.now() + ORIGINAL_HOST_RECLAIM_MS;
       }
       promoteToHost(participant, tokenHash);
+      if (isOwner) {
+        state.originalHostId = undefined;
+        state.originalHostReclaimUntilMs = undefined;
+      }
       return true;
     };
 
     if (existingToken) {
       const existingHash = hashToken(existingToken);
-      if (state.bannedTokenHashes.has(existingHash)) {
+      if (state.bannedTokenHashes.has(existingHash) && !isOwner) {
         return { error: "You have been removed from this room by the host" };
       }
       const existingId = state.guestTokenToParticipantId.get(existingHash);
       if (existingId) {
         const existing = state.participants.get(existingId);
         if (existing) {
+          if (!existing.isConnected) this.recordReturnVisit(state, existing);
           existing.isConnected = true;
+          linkAccount(existing);
           state.emptySinceMs = undefined;
           if (cleanNick) existing.nickname = cleanNick;
 
@@ -440,6 +526,7 @@ export class RoomStore {
           const autoClaimedHost = reclaimedHost
             ? false
             : maybeAutoClaimHost(existing, existingHash);
+          giveOwnerAccess(existing);
           this.db?.saveParticipant(existing, existingHash);
           const advancedOnReturn = hadConnectedHost
             ? undefined
@@ -456,7 +543,7 @@ export class RoomStore {
       }
     }
 
-    if (state.passcodeHash) {
+    if (state.passcodeHash && !isOwner) {
       const provided = passcode?.trim();
       if (!provided) {
         return { error: "PASSCODE_REQUIRED" };
@@ -485,7 +572,9 @@ export class RoomStore {
     state.participantIdToTokenHash.set(id, guestTokenHash);
     state.emptySinceMs = undefined;
 
+    linkAccount(participant);
     const autoClaimedHost = maybeAutoClaimHost(participant, guestTokenHash);
+    giveOwnerAccess(participant);
     this.db?.saveParticipant(participant, guestTokenHash);
     const advancedOnReturn = hadConnectedHost
       ? undefined
@@ -507,6 +596,122 @@ export class RoomStore {
     if ("error" in res) return undefined;
     if (!wasPlaying) state.playback.isPlaying = false;
     return { mysteryReveal: res.mysteryReveal, needsAutoDj: res.needsAutoDj };
+  }
+
+  attachAccount(
+    code: string,
+    participantId: string,
+    accountId: string | undefined
+  ): { state: InternalRoomState; ownership: OwnershipState } | { error: string } {
+    const state = this.getRoom(code);
+    const participant = state?.participants.get(participantId);
+    if (!state || !participant) return { error: "Participant not in room" };
+    if (accountId) state.participantAccounts.set(participantId, accountId);
+    else state.participantAccounts.delete(participantId);
+    if (this.isOwner(state, participantId) && participant.role === "GUEST") {
+      participant.role = "CO_HOST";
+      this.persistParticipant(state, participant);
+    }
+    return { state, ownership: this.ownershipOf(state, participant) };
+  }
+
+  claimOwnership(
+    code: string,
+    participantId: string
+  ): { state: InternalRoomState; ownership: OwnershipState } | { error: string } {
+    const state = this.getRoom(code);
+    const participant = state?.participants.get(participantId);
+    if (!state || !participant) return { error: "Participant not in room" };
+    const accountId = state.participantAccounts.get(participantId);
+    if (!accountId) return { error: "Sign in first" };
+    if (state.ownerAccountId) return { error: "This room already belongs to an account" };
+    if (!this.ownershipOf(state, participant).canClaimOwnership) {
+      return { error: "Only the person who created this room can link it to an account" };
+    }
+    state.ownerAccountId = accountId;
+    state.room.hasOwner = true;
+    this.db?.saveRoomOwner(state.room.id, accountId);
+    if (participant.role === "GUEST") {
+      participant.role = "CO_HOST";
+      this.persistParticipant(state, participant);
+    }
+    return { state, ownership: this.ownershipOf(state, participant) };
+  }
+
+  takeHost(
+    code: string,
+    participantId: string
+  ): { state: InternalRoomState; participant: Participant } | { error: string } {
+    const state = this.getRoom(code);
+    const participant = state?.participants.get(participantId);
+    if (!state || !participant) return { error: "Participant not in room" };
+    if (!this.isOwner(state, participantId)) {
+      return { error: "Only the room owner can take over as Host" };
+    }
+    for (const p of state.participants.values()) {
+      if (p.id !== participant.id && p.role === "ADMIN") {
+        p.role = "CO_HOST";
+        this.persistParticipant(state, p);
+      }
+    }
+    participant.role = "ADMIN";
+    state.room.hostParticipantId = participant.id;
+    state.originalHostId = undefined;
+    state.originalHostReclaimUntilMs = undefined;
+    this.persistParticipant(state, participant);
+    this.db?.saveRoom(state.room, state.passcodeHash, state.staffPinHash);
+    return { state, participant };
+  }
+
+  private persistParticipant(state: InternalRoomState, participant: Participant): void {
+    const tokenHash = state.participantIdToTokenHash.get(participant.id);
+    if (tokenHash) this.db?.saveParticipant(participant, tokenHash);
+  }
+
+  /** In-memory equivalent of the database lookup, for servers without PostgreSQL. */
+  listOwnedRooms(accountId: string): OwnedRoomSummary[] {
+    return [...this.rooms.values()]
+      .filter((s) => s.ownerAccountId === accountId)
+      .map(({ room }) => ({
+        code: room.code,
+        name: room.name,
+        status: room.status,
+        isPersonal: Boolean(room.settings.unlisted),
+        createdAt: room.createdAt,
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  getAnalytics(
+    code: string,
+    participantId: string,
+    rangeDays: number,
+    timeZone: string
+  ): { analytics: VenueAnalytics } | { error: string } {
+    const state = this.getRoom(code);
+    const participant = state?.participants.get(participantId);
+    if (!state || !participant) return { error: "Participant not in room" };
+    const allowed = state.ownerAccountId
+      ? this.isOwner(state, participantId)
+      : participant.role === "ADMIN";
+    if (!allowed) {
+      return {
+        error: state.ownerAccountId
+          ? "Only the room owner can see analytics"
+          : "Only the host can see analytics",
+      };
+    }
+    const firstVisits = [...state.participants.values()]
+      .filter((p) => p.nickname !== "TV Display")
+      .map((p) => Date.parse(p.joinedAt));
+    return {
+      analytics: buildVenueAnalytics({
+        tracks: state.history,
+        visitTimesMs: [...firstVisits, ...state.visits.map((v) => v.atMs)],
+        rangeDays,
+        timeZone,
+      }),
+    };
   }
 
   setDisconnected(
@@ -744,7 +949,8 @@ export class RoomStore {
       state.skipVotes.clear();
       startedPlaying = true;
     } else {
-      state.queue = sortQueue([...state.queue, item]);
+      state.queue.push(item);
+      this.sortRoomQueue(state);
     }
 
     this.db?.saveQueueItem(item);
@@ -780,7 +986,8 @@ export class RoomStore {
       startedPlaying = true;
     } else {
       item.status = "QUEUED";
-      state.queue = sortQueue([...state.queue, item]);
+      state.queue.push(item);
+      this.sortRoomQueue(state);
     }
 
     this.db?.saveQueueItem(item);
@@ -973,7 +1180,7 @@ export class RoomStore {
       this.db?.saveQueueItem(item);
     });
 
-    state.queue = sortQueue(state.queue);
+    this.sortRoomQueue(state);
     return { addedCount: eligible.length, skippedCount, startedPlaying, state };
   }
 
@@ -1033,7 +1240,7 @@ export class RoomStore {
     }
 
     item.netVotes = Object.values(item.votesByParticipant).reduce((sum, v) => sum + v, 0);
-    state.queue = sortQueue(state.queue);
+    this.sortRoomQueue(state);
     this.db?.saveQueueItem(item);
     if (participantsChanged) {
       const voterHash = state.participantIdToTokenHash.get(voter.id);
@@ -1092,7 +1299,7 @@ export class RoomStore {
       q.isPinned = false;
     }
     target.isPinned = willPin;
-    state.queue = sortQueue(state.queue);
+    this.sortRoomQueue(state);
     return { state, item: target, pinned: willPin };
   }
 
@@ -1383,7 +1590,7 @@ export class RoomStore {
         added.push(item);
       }
 
-      state.queue = sortQueue(state.queue);
+      this.sortRoomQueue(state);
       return { added, startedPlaying, state };
     } finally {
       state.autoDjInFlight = false;
@@ -1477,7 +1684,7 @@ export class RoomStore {
       return { error: "All songs from history are already in the queue or playing" };
     }
 
-    state.queue = sortQueue(state.queue);
+    this.sortRoomQueue(state);
     return { state, addedCount, skippedCount, startedPlaying };
   }
 
@@ -1587,6 +1794,9 @@ export class RoomStore {
     const target = state.participants.get(targetId);
     if (!target) return { error: "Participant not found" };
     if (target.id === actor.id) return { error: "Cannot change your own role" };
+    if (action === "demote_guest" && this.isOwner(state, target.id)) {
+      return { error: "The room owner cannot be demoted" };
+    }
 
     if (action === "promote_cohost") {
       target.role = "CO_HOST";
@@ -1643,6 +1853,7 @@ export class RoomStore {
     const target = state.participants.get(targetId);
     if (!target) return { error: "Participant not found" };
     if (target.id === actor.id) return { error: "You cannot kick yourself" };
+    if (this.isOwner(state, target.id)) return { error: "The room owner cannot be kicked" };
 
     target.isConnected = false;
     target.role = "GUEST";
@@ -1673,8 +1884,8 @@ export class RoomStore {
     const pool = connectedOthers.filter((p) => p.nickname !== "TV Display");
     if (pool.length === 0) return null;
 
-    // Venue Lock: when a Staff PIN is set, only auto-transfer to a connected CO_HOST (never a random GUEST)
-    const candidate = state.staffPinHash
+    // Venue Lock: with a Staff PIN or an owner, only auto-transfer to a connected CO_HOST (never a random GUEST)
+    const candidate = this.isHostLocked(state)
       ? pool.find((p) => p.role === "CO_HOST")
       : (pool.find((p) => p.role === "CO_HOST") ?? pool[0]);
     if (!candidate) return null;
@@ -1800,7 +2011,14 @@ export class RoomStore {
           })
           .filter((slide) => slide.title.length > 0);
       }
+      if (sanitized.fairRotation !== undefined) {
+        sanitized.fairRotation = Boolean(sanitized.fairRotation);
+      }
+      const rotationChanged =
+        sanitized.fairRotation !== undefined &&
+        sanitized.fairRotation !== Boolean(state.room.settings.fairRotation);
       state.room.settings = { ...state.room.settings, ...sanitized };
+      if (rotationChanged) this.sortRoomQueue(state);
     }
     this.db?.saveRoom(state.room, state.passcodeHash, state.staffPinHash);
     return { state };
@@ -1832,6 +2050,9 @@ export class RoomStore {
     const participant = state.participants.get(participantId);
     if (!participant || participant.role !== "ADMIN") {
       return { error: "Only the host can end the room" };
+    }
+    if (state.ownerAccountId && !this.isOwner(state, participantId)) {
+      return { error: "Only the room owner can end this room" };
     }
 
     if (state.playback.nowPlaying) {
@@ -2154,6 +2375,7 @@ export class RoomStore {
       chatMessages: state.chatMessages,
       skipState: this.getSkipState(state),
       serverNowMs: Date.now(),
+      ...this.ownershipOf(state, self),
     };
   }
 }

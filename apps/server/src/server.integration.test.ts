@@ -328,4 +328,60 @@ describe("VibeQueue REST + Socket.IO integration", () => {
       aliceSocket.disconnect();
     }
   });
+
+  it("lets an owner sign in elsewhere, regain the room and see analytics", async () => {
+    const post = (path: string, body: unknown, token?: string) =>
+      fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    const signup = await post("/api/auth/signup", {
+      email: "Owner@Example.com",
+      password: "correct horse",
+    });
+    expect(signup.status).toBe(201);
+    const login = await post("/api/auth/login", {
+      email: "owner@example.com",
+      password: "correct horse",
+    });
+    const { token } = (await login.json()) as { token: string };
+    const created = await post("/api/rooms", { roomName: "Cafe", passcode: "4321" }, token);
+    const { room } = (await created.json()) as { room: { code: string; hasOwner: boolean } };
+    expect(room.hasOwner).toBe(true);
+    expect(JSON.stringify(room)).not.toContain("owner@example.com");
+
+    // A new device: no room token and no passcode, only the account
+    const owner = await connectClient(baseUrl);
+    const joined = await owner.emitWithAck("room:join", {
+      roomCode: room.code,
+      nickname: "Owner",
+      accountToken: token,
+    });
+    expect(joined.data?.snapshot.self.role).toBe("ADMIN");
+    expect(joined.data?.snapshot.isOwner).toBe(true);
+
+    const guest = await connectClient(baseUrl);
+    await guest.emitWithAck("room:join", {
+      roomCode: room.code,
+      nickname: "Guest",
+      passcode: "4321",
+    });
+    const query = { roomCode: room.code, rangeDays: 30, timeZone: "Asia/Kathmandu" };
+    expect((await owner.emitWithAck("room:analytics", query)).data?.hourly).toHaveLength(24);
+    expect((await guest.emitWithAck("room:analytics", query)).ok).toBe(false);
+    expect((await guest.emitWithAck("room:take_host", { roomCode: room.code })).ok).toBe(false);
+
+    const mine = await fetch(`${baseUrl}/api/me/rooms`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(((await mine.json()) as { rooms: unknown[] }).rooms).toHaveLength(1);
+    expect((await fetch(`${baseUrl}/api/me/rooms`)).status).toBe(401);
+
+    owner.disconnect();
+    guest.disconnect();
+  });
 });

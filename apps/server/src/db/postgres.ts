@@ -1,5 +1,6 @@
 import { Pool } from "pg";
 import type {
+  OwnedRoomSummary,
   Participant,
   ParticipantRole,
   PlaybackMode,
@@ -16,6 +17,9 @@ export interface HydratedRoomData {
   room: Room;
   passcodeHash?: string;
   staffPinHash?: string;
+  ownerAccountId?: string;
+  /** Return visits; a first visit is the participant's joinedAt */
+  visits: Array<{ participantId: string; atMs: number }>;
   participants: Array<{ participant: Participant; guestTokenHash: string }>;
   items: QueueItem[];
 }
@@ -49,6 +53,10 @@ export class PostgresPersistence {
         this.writeQueues.delete(roomId);
       }
     });
+  }
+
+  getPool(): Pool | null {
+    return this.pool;
   }
 
   async init(): Promise<{ connected: boolean; error?: string }> {
@@ -136,6 +144,49 @@ export class PostgresPersistence {
       ALTER TABLE queue_items ADD COLUMN IF NOT EXISTS is_auto_dj BOOLEAN NOT NULL DEFAULT FALSE;
 
       CREATE INDEX IF NOT EXISTS idx_queue_items_room_id ON queue_items(room_id);
+
+      CREATE TABLE IF NOT EXISTS accounts (
+        id UUID PRIMARY KEY,
+        email TEXT UNIQUE NOT NULL,
+        display_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS account_sessions (
+        token_hash TEXT PRIMARY KEY,
+        account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_account_sessions_account_id ON account_sessions(account_id);
+
+      CREATE TABLE IF NOT EXISTS account_favorites (
+        account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        youtube_video_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        channel_name TEXT NOT NULL,
+        duration_sec INT NOT NULL DEFAULT 0,
+        added_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (account_id, youtube_video_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS room_visits (
+        room_id UUID NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+        participant_id UUID NOT NULL,
+        visited_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (room_id, participant_id, visited_at)
+      );
+
+      ALTER TABLE rooms ADD COLUMN IF NOT EXISTS owner_account_id UUID
+        REFERENCES accounts(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_rooms_owner_account_id ON rooms(owner_account_id);
+
+      -- Supabase exposes public tables over its own API; RLS without policies blocks that.
+      -- This server connects as the table owner, which RLS does not restrict.
+      ALTER TABLE accounts ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE account_sessions ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE account_favorites ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE room_visits ENABLE ROW LEVEL SECURITY;
     `);
   }
 
@@ -193,6 +244,7 @@ export class PostgresPersistence {
         unlisted: rawSettings.unlisted ?? false,
         loopPlaylist: rawSettings.loopPlaylist ?? false,
         approvalRequired: rawSettings.approvalRequired ?? false,
+        fairRotation: rawSettings.fairRotation ?? false,
         venueName: rawSettings.venueName,
         venueLogoUrl: rawSettings.venueLogoUrl,
         venueTagline: rawSettings.venueTagline,
@@ -212,16 +264,21 @@ export class PostgresPersistence {
       },
       hasPasscode: Boolean(passcodeHash),
       hasStaffPin: Boolean(staffPinHash),
+      hasOwner: Boolean(r.owner_account_id),
       status: r.status as RoomStatus,
-      createdAt: new Date(String(r.created_at)).toISOString(),
+      createdAt: new Date(r.created_at as Date).toISOString(),
       endedAt: r.ended_at ? new Date(String(r.ended_at)).toISOString() : undefined,
     };
 
-    const [partRows, itemRows] = await Promise.all([
+    const [partRows, itemRows, visitRows] = await Promise.all([
       this.pool!.query(`SELECT * FROM participants WHERE room_id = $1`, [room.id]),
       this.pool!.query(`SELECT * FROM queue_items WHERE room_id = $1 ORDER BY added_at ASC`, [
         room.id,
       ]),
+      this.pool!.query(
+        `SELECT participant_id, visited_at FROM room_visits WHERE room_id = $1 ORDER BY visited_at ASC`,
+        [room.id]
+      ),
     ]);
 
     const participants = partRows.rows.map((p) => ({
@@ -258,7 +315,54 @@ export class PostgresPersistence {
       playedAt: q.played_at ? new Date(q.played_at).toISOString() : undefined,
     }));
 
-    return { room, passcodeHash, staffPinHash, participants, items };
+    return {
+      room,
+      passcodeHash,
+      staffPinHash,
+      ownerAccountId: r.owner_account_id ? String(r.owner_account_id) : undefined,
+      visits: visitRows.rows.map((v) => ({
+        participantId: String(v.participant_id),
+        atMs: new Date(v.visited_at).getTime(),
+      })),
+      participants,
+      items,
+    };
+  }
+
+  saveRoomOwner(roomId: string, accountId: string): void {
+    if (!this.pool || !this.enabled) return;
+    const pool = this.pool;
+    this.enqueueRoomWrite(roomId, "saveRoomOwner", () =>
+      pool.query(`UPDATE rooms SET owner_account_id = $2 WHERE id = $1`, [roomId, accountId])
+    );
+  }
+
+  saveVisit(roomId: string, participantId: string, atMs: number): void {
+    if (!this.pool || !this.enabled) return;
+    const pool = this.pool;
+    this.enqueueRoomWrite(roomId, "saveVisit", () =>
+      pool.query(
+        `INSERT INTO room_visits (room_id, participant_id, visited_at)
+         VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
+        [roomId, participantId, new Date(atMs)]
+      )
+    );
+  }
+
+  async listOwnedRooms(accountId: string): Promise<OwnedRoomSummary[] | null> {
+    if (!this.pool || !this.enabled) return null;
+    const res = await this.pool.query(
+      `SELECT code, name, status, settings, created_at FROM rooms
+       WHERE owner_account_id = $1 ORDER BY created_at DESC LIMIT 100`,
+      [accountId]
+    );
+    return res.rows.map((r) => ({
+      code: r.code,
+      name: r.name,
+      status: r.status as RoomStatus,
+      isPersonal: Boolean(r.settings?.unlisted),
+      createdAt: new Date(r.created_at).toISOString(),
+    }));
   }
 
   saveRoom(room: Room, passcodeHash?: string, staffPinHash?: string): void {

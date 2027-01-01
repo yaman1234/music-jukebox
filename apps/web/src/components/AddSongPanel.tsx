@@ -20,6 +20,8 @@ import {
   type YouTubeSearchResult,
 } from "@vibequeue/shared";
 
+import { FavoriteButton } from "./Favorites";
+
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL ?? "http://localhost:4000";
 
 interface AddSongPanelProps {
@@ -454,6 +456,14 @@ export function AddSongPanel({
                           {item.durationSec > 0 ? ` · ${formatDuration(item.durationSec)}` : ""}
                         </p>
                       </div>
+                      <FavoriteButton
+                        song={{
+                          youtubeVideoId: item.videoId,
+                          title: item.title,
+                          channelName: item.channelName,
+                          durationSec: item.durationSec,
+                        }}
+                      />
                       <button
                         type="button"
                         onClick={() => handleSelectResult(item)}

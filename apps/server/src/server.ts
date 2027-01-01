@@ -7,6 +7,9 @@ import { RoomStore } from "./store/roomStore.js";
 import { searchYouTube } from "./services/youtube.js";
 import { fetchLyrics } from "./services/lyrics.js";
 import { getAutoDjRecommendations } from "./services/autodj.js";
+import { AccountService, MemoryAccountRepository } from "./services/accounts.js";
+import { registerAccountRoutes, readBearerToken } from "./routes/accounts.js";
+import { PostgresAccountRepository } from "./db/accountRepository.js";
 import { PostgresPersistence } from "./db/postgres.js";
 
 export interface CreateServerOptions {
@@ -42,6 +45,19 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
   }
 
   const store = new RoomStore(db);
+  const pool = db.getPool();
+  const accounts = new AccountService(
+    pool ? new PostgresAccountRepository(pool) : new MemoryAccountRepository()
+  );
+  /** A failed lookup must never stop someone from joining or creating a room */
+  const findAccountId = async (token: unknown): Promise<string | undefined> => {
+    try {
+      return (await accounts.resolve(token))?.id;
+    } catch (err) {
+      app.log.error(err, "Account lookup failed");
+      return undefined;
+    }
+  };
   if (db.enabled) {
     const restored = await store.hydrateFromDatabase();
     if (restored > 0) {
@@ -53,6 +69,8 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
     origin: allowedOrigins,
     credentials: true,
   });
+
+  registerAccountRoutes(app, accounts, store, db);
 
   // REST Endpoints
   app.get("/health", async () => ({
@@ -121,12 +139,15 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       }
     }
 
+    const ownerAccountId = await findAccountId(readBearerToken(req));
+
     try {
       const { room, host, hostToken } = store.createRoom(roomName, hostNickname, {
         passcode,
         moodPresetId,
         customCode,
         isPersonal,
+        ownerAccountId,
       });
       return reply.code(201).send({ room, host, hostToken });
     } catch (err) {
@@ -328,10 +349,13 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
     let activeRoomCode: string | null = null;
     let activeParticipantId: string | null = null;
 
-    socket.on("room:join", async ({ roomCode, nickname, guestToken, passcode }, ack) => {
+    socket.on("room:join", async ({ roomCode, nickname, guestToken, passcode, accountToken }, ack) => {
       const code = roomCode.toUpperCase();
-      await store.ensureRoomLoaded(code);
-      const res = store.joinRoom(code, nickname, guestToken, passcode);
+      const [accountId] = await Promise.all([
+        findAccountId(accountToken),
+        store.ensureRoomLoaded(code),
+      ]);
+      const res = store.joinRoom(code, nickname, guestToken, passcode, accountId);
       if ("error" in res) {
         ack({ ok: false, error: res.error });
         return;
@@ -722,6 +746,85 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
       }
     });
 
+    socket.on("room:attach_account", async (payload, ack) => {
+      if (typeof ack !== "function") return;
+      const participantId = activeParticipantId;
+      const code = activeRoomCode;
+      if (!participantId || !code) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const res = store.attachAccount(
+        code,
+        participantId,
+        await findAccountId(payload?.accountToken)
+      );
+      if ("error" in res) {
+        ack({ ok: false, error: res.error });
+        return;
+      }
+      ack({ ok: true, data: res.ownership });
+      io.to(code).emit("room:participants", {
+        participants: [...res.state.participants.values()],
+      });
+    });
+
+    socket.on("room:claim_ownership", (_payload, ack) => {
+      if (typeof ack !== "function") return;
+      if (!activeParticipantId || !activeRoomCode) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const res = store.claimOwnership(activeRoomCode, activeParticipantId);
+      if ("error" in res) {
+        ack({ ok: false, error: res.error });
+        return;
+      }
+      ack({ ok: true, data: res.ownership });
+      io.to(activeRoomCode).emit("room:participants", {
+        participants: [...res.state.participants.values()],
+      });
+    });
+
+    socket.on("room:take_host", (_payload, ack) => {
+      if (typeof ack !== "function") return;
+      if (!activeParticipantId || !activeRoomCode) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const res = store.takeHost(activeRoomCode, activeParticipantId);
+      if ("error" in res) {
+        ack({ ok: false, error: res.error });
+        return;
+      }
+      ack({ ok: true });
+      io.to(activeRoomCode).emit("room:participants", {
+        participants: [...res.state.participants.values()],
+      });
+      io.to(activeRoomCode).emit("room:host_status", {
+        hostConnected: true,
+        transferredToNickname: res.participant.nickname,
+      });
+      emitActivity(activeRoomCode, `👑 ${res.participant.nickname} (owner) took over as Host`);
+    });
+
+    socket.on("room:analytics", (payload, ack) => {
+      if (typeof ack !== "function") return;
+      if (!activeParticipantId || !activeRoomCode) {
+        ack({ ok: false, error: "Join the room first" });
+        return;
+      }
+      const requestedDays = Math.round(Number(payload?.rangeDays));
+      const res = store.getAnalytics(
+        activeRoomCode,
+        activeParticipantId,
+        Number.isFinite(requestedDays) ? Math.min(365, Math.max(1, requestedDays)) : 30,
+        typeof payload?.timeZone === "string" ? payload.timeZone : "UTC"
+      );
+      if ("error" in res) ack({ ok: false, error: res.error });
+      else ack({ ok: true, data: res.analytics });
+    });
+
     socket.on("chat:send", ({ roomCode, text }, ack) => {
       if (!activeParticipantId) {
         ack({ ok: false, error: "Join the room first" });
@@ -844,6 +947,9 @@ export async function createVibeQueueServer(options: CreateServerOptions = {}): 
         votingMode: res.state.room.votingMode,
         settings: res.state.room.settings,
       });
+      if (settings?.fairRotation !== undefined) {
+        io.to(code).emit("queue:updated", { queue: store.getClientQueue(res.state) });
+      }
       // Re-broadcast queue & playback only when mysteryMode changed
       if (settings?.mysteryMode !== undefined) {
         io.to(code).emit("queue:updated", { queue: store.getClientQueue(res.state) });

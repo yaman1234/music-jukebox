@@ -5,6 +5,7 @@ import {
   extractYouTubeVideoId,
   formatDuration,
   sortQueue,
+  sortQueueFairly,
 } from "./youtube.js";
 import type { QueueItem } from "./types.js";
 
@@ -81,6 +82,50 @@ describe("sortQueue", () => {
 
     expect(sorted.map((x) => x.id)).toEqual(["c", "b", "a", "d"]);
     expect(original.map((x) => x.id)).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("sortQueueFairly", () => {
+  const song = (id: string, guest: string, extra: Partial<QueueItem> = {}) =>
+    makeQueueItem({
+      id,
+      addedByParticipantId: guest,
+      addedAt: `2026-01-01T00:00:${id.padStart(2, "0")}.000Z`,
+      ...extra,
+    });
+  const ids = (items: QueueItem[]) => items.map((i) => i.id);
+
+  it("alternates guests even when one person queued first and has all the votes", () => {
+    const queue = [
+      song("1", "ana", { netVotes: 9 }),
+      song("2", "ana", { netVotes: 8 }),
+      song("3", "ana"),
+      song("4", "ben"),
+      song("5", "cy"),
+      song("6", "ben"),
+    ];
+    expect(ids(sortQueueFairly(queue, new Map()))).toEqual(["1", "4", "5", "2", "6", "3"]);
+  });
+
+  it("puts whoever has waited longest first", () => {
+    const queue = [song("1", "ana"), song("2", "ben"), song("3", "cy")];
+    const lastTurn = new Map([
+      ["ana", 300],
+      ["ben", 100],
+      ["cy", 200],
+    ]);
+    expect(ids(sortQueueFairly(queue, lastTurn))).toEqual(["2", "3", "1"]);
+  });
+
+  it("uses votes to pick among one guest's songs, keeps pins first and Auto-DJ last", () => {
+    const queue = [
+      song("1", "host", { isAutoDj: true, netVotes: 50 }),
+      song("2", "ana"),
+      song("3", "ana", { netVotes: 2 }),
+      song("4", "ben"),
+      song("5", "ana", { isPinned: true }),
+    ];
+    expect(ids(sortQueueFairly(queue, new Map()))).toEqual(["5", "4", "3", "2", "1"]);
   });
 });
 

@@ -763,3 +763,81 @@ describe("Playback position never runs past the end of the track", () => {
     expect(state.playback.nowPlaying?.youtubeVideoId).toBe("BBBBBBBBBBB");
   });
 });
+
+describe("Fair rotation and room ownership", () => {
+  let store: RoomStore;
+
+  beforeEach(() => {
+    store = new RoomStore();
+  });
+
+  const join = (code: string, name: string, token?: string, accountId?: string) => {
+    const res = store.joinRoom(code, name, token, undefined, accountId);
+    if ("error" in res) throw new Error(res.error);
+    return res;
+  };
+  const vid = (n: number) => `video${String(n).padStart(6, "0")}`;
+
+  it("alternates guests while songs play, and re-sorts when switched on", async () => {
+    const { room, host, hostToken } = store.createRoom("Rotation", "Host");
+    join(room.code, "Host", hostToken);
+    const ana = join(room.code, "Ana").participant;
+    const ben = join(room.code, "Ben").participant;
+    for (let i = 1; i <= 4; i++) await store.addSong(room.code, ana.id, vid(i));
+    for (let i = 5; i <= 6; i++) await store.addSong(room.code, ben.id, vid(i));
+    const state = store.getRoom(room.code)!;
+    store.updateSettings(room.code, host.id, { settings: { fairRotation: true } });
+
+    const order: string[] = [];
+    while (state.playback.nowPlaying) {
+      order.push(state.playback.nowPlaying.addedByNickname);
+      store.advanceToNext(room.code, "PLAYED");
+    }
+    expect(order).toEqual(["Ana", "Ben", "Ana", "Ben", "Ana", "Ana"]);
+  });
+
+  it("never makes a guest Host of an owned room, and the owner gets it back anywhere", () => {
+    const { room, host, hostToken } = store.createRoom("Owned", "Owner", {
+      ownerAccountId: "acct-1",
+    });
+    join(room.code, "Owner", hostToken, "acct-1");
+    const guest = join(room.code, "Guest").participant;
+    store.setDisconnected(room.code, host.id);
+    expect(guest.role).toBe("GUEST");
+    expect(join(room.code, "Stranger", undefined, "acct-2").participant.role).toBe("GUEST");
+
+    const newDevice = join(room.code, "Owner", undefined, "acct-1").participant;
+    expect(newDevice.role).toBe("ADMIN");
+  });
+
+  it("joins the owner as Co-Host while someone hosts, until they choose to take over", () => {
+    const { room, hostToken } = store.createRoom("Venue", "Staff", { ownerAccountId: "acct-1" });
+    const staff = join(room.code, "Staff", hostToken).participant;
+    const owner = join(room.code, "Owner", undefined, "acct-1").participant;
+    expect([staff.role, owner.role]).toEqual(["ADMIN", "CO_HOST"]);
+
+    expect("error" in store.endRoom(room.code, staff.id)).toBe(true);
+    expect("error" in store.kickParticipant(room.code, staff.id, owner.id)).toBe(true);
+    expect("error" in store.getAnalytics(room.code, staff.id, 30, "UTC")).toBe(true);
+    expect("error" in store.takeHost(room.code, staff.id)).toBe(true);
+    store.takeHost(room.code, owner.id);
+    expect([staff.role, owner.role]).toEqual(["CO_HOST", "ADMIN"]);
+  });
+
+  it("only lets the room's creator link it to an account", async () => {
+    const { room, host, hostToken } = store.createRoom("Legacy", "Creator");
+    await new Promise((r) => setTimeout(r, 5));
+    const guest = join(room.code, "Guest", undefined, "acct-2").participant;
+    expect(guest.role).toBe("ADMIN"); // unowned room: the first to arrive becomes Host
+    expect("error" in store.claimOwnership(room.code, guest.id)).toBe(true);
+
+    join(room.code, "Creator", hostToken);
+    expect("error" in store.claimOwnership(room.code, host.id)).toBe(true); // not signed in
+    store.attachAccount(room.code, host.id, "acct-1");
+    const claimed = store.claimOwnership(room.code, host.id);
+    expect("error" in claimed ? null : claimed.ownership).toEqual({
+      isOwner: true,
+      canClaimOwnership: false,
+    });
+  });
+});

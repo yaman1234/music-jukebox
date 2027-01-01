@@ -7,6 +7,7 @@ import type {
   RoomSettings,
   RoomSnapshot,
   SkipVoteState,
+  VenueAnalytics,
   VotingMode,
   WrappedSummary,
 } from "./types.js";
@@ -16,6 +17,8 @@ export interface JoinRoomPayload {
   nickname: string;
   guestToken?: string;
   passcode?: string;
+  /** Session token of a signed-in account */
+  accountToken?: string;
 }
 
 export interface AddSongPayload {
@@ -95,6 +98,11 @@ export interface SetParticipantRolePayload {
   action: "promote_cohost" | "demote_guest" | "transfer_host";
 }
 
+export interface OwnershipState {
+  isOwner: boolean;
+  canClaimOwnership: boolean;
+}
+
 export interface ActionAck<T = undefined> {
   ok: boolean;
   error?: string;
@@ -141,6 +149,20 @@ export interface ClientToServerEvents {
   "room:staff_auth": (
     payload: { roomCode: string; staffPin: string; desiredRole: "ADMIN" | "CO_HOST" },
     ack: (res: ActionAck<{ role: "ADMIN" | "CO_HOST" }>) => void
+  ) => void;
+  /** Links (or, with null, unlinks) the signed-in account to this participant */
+  "room:attach_account": (
+    payload: { roomCode: string; accountToken: string | null },
+    ack: (res: ActionAck<OwnershipState>) => void
+  ) => void;
+  "room:claim_ownership": (
+    payload: { roomCode: string },
+    ack: (res: ActionAck<OwnershipState>) => void
+  ) => void;
+  "room:take_host": (payload: { roomCode: string }, ack: (res: ActionAck) => void) => void;
+  "room:analytics": (
+    payload: { roomCode: string; rangeDays: number; timeZone: string },
+    ack: (res: ActionAck<VenueAnalytics>) => void
   ) => void;
   "chat:send": (payload: ChatSendPayload, ack: (res: ActionAck) => void) => void;
   "playback:control": (payload: PlaybackControlPayload, ack: (res: ActionAck) => void) => void;

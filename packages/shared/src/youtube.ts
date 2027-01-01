@@ -67,6 +67,53 @@ export function sortQueue(items: QueueItem[]): QueueItem[] {
   });
 }
 
+/**
+ * Fair rotation: guests take turns, so one person cannot dominate the queue.
+ * 1. Pinned song first
+ * 2. The guest who has waited longest since their last song goes next
+ * 3. Votes (then addedAt) choose which of a guest's own songs is used, and break ties
+ * 4. Auto-DJ songs only fill in after everyone's requests
+ *
+ * @param lastTurnMs participantId -> when a song of theirs last started
+ */
+export function sortQueueFairly(
+  items: QueueItem[],
+  lastTurnMs: ReadonlyMap<string, number>
+): QueueItem[] {
+  const sorted = sortQueue(items);
+  const result = sorted.filter((i) => i.isPinned);
+  const filler = sorted.filter((i) => !i.isPinned && i.isAutoDj);
+
+  const songsByGuest = new Map<string, QueueItem[]>();
+  for (const item of sorted) {
+    if (item.isPinned || item.isAutoDj) continue;
+    const songs = songsByGuest.get(item.addedByParticipantId);
+    if (songs) songs.push(item);
+    else songsByGuest.set(item.addedByParticipantId, [item]);
+  }
+
+  // Turns handed out below come after every turn that already happened
+  const lastTurn = new Map(lastTurnMs);
+  let nextTurn = Math.max(0, ...lastTurnMs.values()) + 1;
+  for (const item of result) {
+    if (!item.isAutoDj) lastTurn.set(item.addedByParticipantId, nextTurn++);
+  }
+
+  const rank = new Map(sorted.map((item, index) => [item.id, index]));
+  while (songsByGuest.size > 0) {
+    const [guestId, songs] = [...songsByGuest].reduce((best, candidate) => {
+      const waited = (lastTurn.get(candidate[0]) ?? 0) - (lastTurn.get(best[0]) ?? 0);
+      if (waited !== 0) return waited < 0 ? candidate : best;
+      return rank.get(candidate[1][0].id)! < rank.get(best[1][0].id)! ? candidate : best;
+    });
+    result.push(songs.shift()!);
+    lastTurn.set(guestId, nextTurn++);
+    if (songs.length === 0) songsByGuest.delete(guestId);
+  }
+
+  return [...result, ...filler];
+}
+
 export function getYouTubeThumbnail(videoId: string): string {
   return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 }

@@ -32,10 +32,13 @@ import {
   Sparkles,
   ThumbsUp,
   Tv,
+  UserRound,
   Users,
   X,
 } from "lucide-react";
-import { MOOD_PRESETS } from "@vibequeue/shared";
+import { MOOD_PRESETS, type OwnedRoomSummary } from "@vibequeue/shared";
+import { AccountModal } from "@/components/AccountModal";
+import { accountFetch, authHeaders, useAccount } from "@/lib/account";
 import {
   getRecentRooms,
   removeRecentRoom,
@@ -186,6 +189,27 @@ const HOW_IT_WORKS_STEPS = [
 
 export default function HomePage() {
   const router = useRouter();
+  const account = useAccount();
+  const accountId = account?.id ?? null;
+  const [showAccount, setShowAccount] = useState(false);
+  const closeAccount = useCallback(() => setShowAccount(false), []);
+  const [ownedRooms, setOwnedRooms] = useState<OwnedRoomSummary[]>([]);
+
+  useEffect(() => {
+    setOwnedRooms([]);
+    if (!accountId) return;
+    let cancelled = false;
+    accountFetch<{ rooms: OwnedRoomSummary[] }>("/api/me/rooms")
+      .then((data) => {
+        if (!cancelled) setOwnedRooms(data.rooms);
+      })
+      .catch(() => {
+        // The rest of the page works without this list
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId]);
 
   // Create room modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -311,7 +335,7 @@ export default function HomePage() {
     try {
       const res = await fetch(`${SERVER_URL}/api/rooms`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({
           roomName: roomName.trim() || (roomType === "personal" ? "My Playlist" : "SongSangai Mix"),
           hostNickname: hostNickname.trim() || "Host",
@@ -472,6 +496,16 @@ export default function HomePage() {
                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
                 <span>{stats.activeRooms} Live</span>
               </a>
+              <button
+                type="button"
+                onClick={() => setShowAccount(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900/80 px-3 py-1.5 text-xs font-medium text-zinc-200 ring-1 ring-zinc-700/80 transition hover:bg-zinc-800"
+              >
+                <UserRound className="h-3.5 w-3.5 text-violet-400" />
+                <span className="max-w-[90px] truncate">
+                  {account ? account.displayName : "Sign in"}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => openCreateModal("party")}
@@ -808,6 +842,42 @@ export default function HomePage() {
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
         </section>
+
+        {/* Rooms owned by the signed-in account, on any device */}
+        {ownedRooms.length > 0 && (
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5">
+            <h2 className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              <UserRound className="h-4 w-4 text-violet-400" /> Your Rooms ({ownedRooms.length})
+            </h2>
+            <ul className="grid max-h-96 gap-2.5 overflow-y-auto sm:grid-cols-2">
+              {ownedRooms.map((room) => (
+                <li
+                  key={room.code}
+                  className="flex items-center justify-between gap-2.5 rounded-xl border border-zinc-800/90 bg-zinc-950/60 p-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-zinc-100">{room.name}</p>
+                    <p className="mt-0.5 truncate text-xs text-zinc-500">
+                      <span className="font-mono text-violet-400">{room.code}</span>
+                      {room.isPersonal ? " · Unlisted" : ""}
+                      {room.status === "ENDED" ? " · Ended" : ""}
+                    </p>
+                  </div>
+                  <Link
+                    href={
+                      room.status === "ENDED"
+                        ? `/room/${room.code}/wrapped`
+                        : `/room/${room.code}`
+                    }
+                    className="shrink-0 rounded-lg bg-violet-600/20 px-3 py-1.5 text-xs font-semibold text-violet-300 ring-1 ring-violet-500/40 transition hover:bg-violet-600 hover:text-white"
+                  >
+                    {room.status === "ENDED" ? "History" : "Open"}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {/* Recent Parties (Only shown if user has visited public party rooms) */}
         {nonPersonalRecentRooms.length > 0 && (
@@ -1342,6 +1412,7 @@ export default function HomePage() {
           </form>
         </div>
       )}
+      {showAccount && <AccountModal onClose={closeAccount} />}
     </main>
   );
 }

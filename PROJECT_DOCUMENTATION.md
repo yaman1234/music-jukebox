@@ -110,6 +110,19 @@ Audio is **never** streamed through our server (respecting YouTube TOS and keepi
   - **Vibe Check:** Lightweight LLM check scores incoming song titles/genres against the vibe and flags off-vibe troll picks.
   - **Auto-DJ:** When the queue hits 0 remaining songs, the backend automatically queues 2 related tracks based on the room's most-upvoted history so the music never stops.
 
+#### M. Fair Rotation (optional room rule)
+- Guests take turns: whoever has waited longest since their last song goes next. Votes choose which of a guest's own songs is used and break ties. Pinned songs stay first; Auto-DJ songs only fill in at the end. Off by default (`settings.fairRotation`).
+
+#### N. Owner Accounts (optional)
+- Email + password sign-in. Passwords are hashed with scrypt and session tokens are stored hashed (90 days). There is no password reset yet, because the project has no email service.
+- Rooms created while signed in belong to the account; the original creator can also link an existing room. In an owned room guests never become Host automatically, and only the owner can end the room or see analytics. If someone else is hosting, the owner joins as Co-Host and can choose to take over.
+
+#### O. Saved Favourites
+- The heart button saves up to 500 songs on the device; the Saved tab re-adds them in any room. Signing in syncs them to the account.
+
+#### P. Venue Analytics
+- Busiest hours, top songs and skip rates for the last 7, 30 or 90 days, in the viewer's time zone. A visit is a first join, or a return after at least 30 minutes.
+
 ---
 
 ## 3. System Architecture & Technical Design
@@ -231,6 +244,9 @@ Vote
 | `GET /api/songs/highlights` | Returns latest 12 recently played songs and top 12 favourite songs (PostgreSQL with in-memory fallback). |
 | `GET /api/youtube/search?q=...` | Searches embeddable, non-live YouTube tracks via YouTube Data API v3 (24h cached). |
 | `GET /api/lyrics?title=...&channel=...` | Fetches synced LRC or plain lyrics from LRCLIB (free, no API key, 24h cached). |
+| `POST /api/auth/signup`, `/login`, `/logout` | Optional accounts. Sign-up and login return `{ account, token }`; send the token as `Authorization: Bearer`. |
+| `GET /api/me`, `GET /api/me/rooms` | The signed-in account and the rooms it owns. |
+| `POST /api/me/favorites/sync` | Applies `{ add, remove }` and returns the account's full favourites list. |
 
 #### Real-Time WebSocket Events (Socket.IO)
 
@@ -255,6 +271,10 @@ Vote
 | Client → Server | `room:set_staff_pin` | `{ roomCode, staffPin }` | Host sets, updates, or clears the Venue Staff PIN (SHA-256 hashed in `rooms.staff_pin_hash`). |
 | Client → Server | `room:staff_auth` | `{ roomCode, staffPin, desiredRole }` | Authenticates staff on any device as `ADMIN` or `CO_HOST` (rate-limited: 5 attempts / 60s). |
 | Client → Server | `room:end` | `{ roomCode }` | Admin-only session end; compiles and broadcasts Party Wrapped. |
+| Client → Server | `room:attach_account` | `{ roomCode, accountToken }` | Sign in or out without rejoining; returns `{ isOwner, canClaimOwnership }`. |
+| Client → Server | `room:claim_ownership` | `{ roomCode }` | The room's creator links it to their account. |
+| Client → Server | `room:take_host` | `{ roomCode }` | The owner becomes Host; the current Host becomes Co-Host. |
+| Client → Server | `room:analytics` | `{ roomCode, rangeDays, timeZone }` | Venue analytics for the owner (or the Host of an unowned room). |
 | Client → Server | `reaction:send` | `{ roomCode, emoji }` | Broadcasts floating live emoji reaction. |
 | Server → Client | `chat:message` | `{ message }` | Broadcasts user chat messages and live system activity logs. |
 | Server → Client | `room:kicked` | `{ reason }` | Notifies and disconnects a kicked participant immediately. |
